@@ -1,14 +1,16 @@
 import logging
 import re
-import sqlite3
 from typing import List
 
 from telegram import InlineQueryResultArticle, InputTextMessageContent
 from telegram import Update
 from telegram.ext import InlineQueryHandler
-from telegram.ext import filters, MessageHandler, ApplicationBuilder, CommandHandler, ContextTypes
+from telegram.ext import filters, MessageHandler, CommandHandler, ContextTypes
 
+from botmodel import BotModel
+from controller import BotController
 from datetimeparser import find_time_substring, find_date_substring, find_timedelta_substring
+from view import TelegramIOHandler
 
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -49,6 +51,9 @@ async def unknown(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def parse(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # db.add_user(update.message.from_user)
+    print("TG user:", update.message.from_user)
+    print(type(update.message.from_user))
     print(update.message.text)
     print(find_time_substring(update.message.text))
     print(find_date_substring(update.message.text))
@@ -79,18 +84,14 @@ def detect_reminder_requests(message: str) -> list[str] | None:
 
 
 if __name__ == '__main__':
-    application = ApplicationBuilder().token('REDACTED_TELEGRAM_TOKEN').build()
+    config_dbname = "database.db"
+    model = BotModel(config_dbname)
+    controller = BotController(model)
+    view = TelegramIOHandler('REDACTED_TELEGRAM_TOKEN', model, controller)
 
     start_handler = CommandHandler('start', start)
-    echo_handler = MessageHandler(filters.TEXT & (~filters.COMMAND), parse)
+
     caps_handler = CommandHandler('caps', caps)
     inline_caps_handler = InlineQueryHandler(inline_caps)
     unknown_handler = MessageHandler(filters.COMMAND, unknown)
 
-    application.add_handler(start_handler)
-    application.add_handler(echo_handler)
-    application.add_handler(caps_handler)
-    application.add_handler(inline_caps_handler)
-    application.add_handler(unknown_handler)
-
-    application.run_polling()
