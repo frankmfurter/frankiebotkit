@@ -50,3 +50,8 @@ class BotModel:
         print('Loaded config', config_name)
         print(settings)
         return settings
+
+    async def create_text_reminder(self, user, text, remind_at):
+        print("creating text reminder:", text)
+        reminder = TextReminder(user_id=user.id, text=text, datetime=remind_at)
+        await self.db.text_reminders.store_object(reminder)

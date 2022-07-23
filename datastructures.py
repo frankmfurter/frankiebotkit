@@ -158,8 +158,6 @@ class TextReminder(DBStorable):
         if obj is not None and isinstance(obj, tuple):
             self.load_from_tuple(obj)
         else:
-            print("creating from dict")
             for attribute in self._storable_attributes:
                 if attribute in kwargs:
-                    print("setting", attribute, "to", kwargs[attribute])
                     setattr(self, attribute, kwargs[attribute])

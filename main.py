@@ -67,20 +67,6 @@ def detect_datetime_message(message: str) -> List:
     pass
 
 
-def detect_reminder_requests(message: str) -> list[str] | None:
-    keyword = re.search(r'Напомни\W*|напомни\W*', message)
-    if not keyword:
-        return
-
-    message = message[keyword.end()::]
-    next_start_pos = 0
-    requests = []
-    for keyword in re.finditer(r'(\W*Напомни\W*)|(\W*напомни\W*)|\Z', message):
-        request = message[next_start_pos:keyword.start():]
-        requests.append(request)
-        next_start_pos = keyword.end()
-
-    return requests
 
 
 async def main():

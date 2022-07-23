@@ -59,6 +59,13 @@ class MonthExceededError(Exception):
         self.end_pos = end_pos
 
 
+class ParseResult:
+    def __init__(self, result, start_pos, end_pos):
+        self.result = result
+        self.start_pos = start_pos
+        self.end_pos = end_pos
+
+
 def add_months(source_datetime, months):
     month = source_datetime.month - 1 + months
     year = source_datetime.year + month // 12
@@ -75,9 +82,8 @@ def find_timedelta_substring(source: str, start_pos=0, end_pos=None):
                           r'((\d+)\W*(день|дн\w*))?\W*'
                           r'((\d+)\W*час\w*)?\W*((\d+)\W*минут\w*)?))', string_to_search,
                           re.IGNORECASE)
-    print(new_match)
     if not new_match or not new_match[1]:
-        return
+        return None
     months, weeks, days, hours, minutes = 0, 0, 0, 0, 0
     if new_match[2]:
         hours = 1
@@ -100,11 +106,7 @@ def find_timedelta_substring(source: str, start_pos=0, end_pos=None):
             minutes = int(new_match[17])
     parsed_delta = datetime.timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes)
     new_datetime = add_months(datetime.datetime.now(), months) + parsed_delta
-    return {
-        'result': new_datetime,
-        'start_pos': new_match.start(),
-        'end_pos': new_match.end()
-    }
+    return ParseResult(new_datetime, new_match.start(), new_match.end())
 
 
 def find_date_substring(source: str, start_pos=0, end_pos=None):
@@ -115,7 +117,6 @@ def find_date_substring(source: str, start_pos=0, end_pos=None):
                           r'|четверг|чт|пятница|пт|суббота|сб|воскресенье|вс)'
                           r'|(([0-3]?[0-9])\W*(янв|фев|мар|апр|май|июн|июл|авг|сен|окт|ноя|дек)\w*)', string_to_search,
                           re.IGNORECASE)
-    print(new_match)
     if not new_match:
         return
     today = datetime.date.today()
@@ -129,8 +130,8 @@ def find_date_substring(source: str, start_pos=0, end_pos=None):
         day_of_week = days_of_week_lookup[new_match[3]]
         week_delta = \
             day_of_week - today.weekday() \
-            if day_of_week > today.weekday() \
-            else day_of_week - today.weekday() + 7
+                if day_of_week > today.weekday() \
+                else day_of_week - today.weekday() + 7
         delta = datetime.timedelta(week_delta)
     elif new_match[4]:
         day = int(new_match[5])
@@ -147,12 +148,7 @@ def find_date_substring(source: str, start_pos=0, end_pos=None):
 
     parsed_date = datetime.date(year, month, day)
     parsed_date = parsed_date + delta
-    print(parsed_date)
-    return {
-        'result': parsed_date,
-        'start_pos': new_match.start(),
-        'end_pos': new_match.end()
-    }
+    return ParseResult(parsed_date, new_match.start(), new_match.end())
 
 
 def find_time_substring(source: str, start_pos=0, end_pos=None):
@@ -160,11 +156,10 @@ def find_time_substring(source: str, start_pos=0, end_pos=None):
     string_to_search = source[start_pos:end_pos]
     new_match = re.search(r'(\b([0-2]?[0-9]):([0-5][0-9]):([0-5][0-9])\b)'
                           r'|(\b([0-2]?[0-9]):([0-5][0-9])\b)'
-                          r'|(\b(\W*([0-2]?[0-9])\W*час\w*)'
-                          r'(\W*([0-5]?[0-9])\W*минут\w*)?(\W*([0-5]?[0-9])\W*секунд\w*)?)'
-                          r'|(\b[0-2]?[0-9]\b)', string_to_search,
+                          r'|(\W*в?(\W*([0-2]?[0-9])\W*час\w*)'
+                          r'(\W*в?\W*([0-5]?[0-9])\W*минут\w*)?(\W*([0-5]?[0-9])\W*секунд\w*)?)'
+                          r'|(\W*в?\W*([0-2]?[0-9])\b)', string_to_search,
                           re.IGNORECASE)
-    print(new_match)
     if not new_match:
         return
     hours, minutes, seconds = 0, 0, 0
@@ -180,13 +175,10 @@ def find_time_substring(source: str, start_pos=0, end_pos=None):
         minutes = int(new_match[12]) if new_match[12] else 0
         seconds = int(new_match[14]) if new_match[14] else 0
     elif new_match[15]:
-        hours = int(new_match[15])
-    if hours > 24:
-        return
+        hours = int(new_match[16])
+        if hours < 12:
+            hours += 12
+    if hours >= 24:
+        return None
     parsed_time = datetime.time(hours, minutes, seconds)
-    print(parsed_time)
-    return {
-        'result': parsed_time,
-        'start_pos': new_match.start(),
-        'end_pos': new_match.end()
-    }
+    return ParseResult(parsed_time, new_match.start(), new_match.end())
