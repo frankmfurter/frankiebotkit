@@ -1,16 +1,16 @@
+import asyncio
 import logging
 import re
 from typing import List
 
 from telegram import InlineQueryResultArticle, InputTextMessageContent
 from telegram import Update
-from telegram.ext import InlineQueryHandler
-from telegram.ext import filters, MessageHandler, CommandHandler, ContextTypes
+from telegram.ext import ContextTypes
 
 from botmodel import BotModel
 from controller import BotController
 from datetimeparser import find_time_substring, find_date_substring, find_timedelta_substring
-from view import TelegramIOHandler
+from view import TelegramIOLoop
 
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -83,15 +83,16 @@ def detect_reminder_requests(message: str) -> list[str] | None:
     return requests
 
 
-if __name__ == '__main__':
-    config_dbname = "database.db"
-    model = BotModel(config_dbname)
+async def main():
+    with open('token.cfg', 'r') as config:
+        auth_token = config.readline()
+    config_name = 'settings.json'
+    model = BotModel(config_name)
     controller = BotController(model)
-    view = TelegramIOHandler('REDACTED_TELEGRAM_TOKEN', model, controller)
+    view = TelegramIOLoop(auth_token, model, controller)
+    view.start_application()
+    await model.start()
 
-    start_handler = CommandHandler('start', start)
 
-    caps_handler = CommandHandler('caps', caps)
-    inline_caps_handler = InlineQueryHandler(inline_caps)
-    unknown_handler = MessageHandler(filters.COMMAND, unknown)
-
+if __name__ == '__main__':
+    asyncio.run(main())
