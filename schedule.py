@@ -1,6 +1,9 @@
 import datetime
+import logging
 import re
+from typing import Self
 
+import datetimeparser
 from datetimeparser import MonthExceededError
 
 components_by_string_name = {}
@@ -16,7 +19,7 @@ def save_component(name_string):
 
 
 class ScheduleComponent:
-    child: object
+    child: Self | None
 
     def __init__(self, number: int = 0):
         self.number = number
@@ -353,7 +356,7 @@ class Schedule:
             last_component.add_child(component)
             last_component = component
 
-    def get_next_datetime(self, current_datetime: datetime.datetime):
+    def get_next_datetime(self, current_datetime: datetime.datetime) -> datetime.datetime | None:
         if not current_datetime:
             return None
         return self.root.get_next_datetime(self.origin_datetime, current_datetime)
@@ -424,8 +427,8 @@ re_weekday = r'(в?о?\W*\b(?P<weekd>понедельник|вторник|ср�
              r'|четверг|пятниц|суббот|воскресень)\w*)|(в?о?\W*\b(?P<weekds>пн|вт|ср' \
              r'|чт|пт|сб|вс)\b)'
 re_every_weekday = r'((\bкажд\w{0,3}\b)|(\bпо\b))(в?о?\W*\b(?P<weekd>понедельник|вторник|сред' \
-             r'|четверг|пятниц|суббот|воскресень)\w*)|(в?о?\W*\b(?P<weekds>пн|вт|ср' \
-             r'|чт|пт|сб|вс)\b)'
+                   r'|четверг|пятниц|суббот|воскресень)\w*)|(в?о?\W*\b(?P<weekds>пн|вт|ср' \
+                   r'|чт|пт|сб|вс)\b)'
 re_day_of_month = r'\b((?P<day_of_month>([1-9])|([0-2][0-9])|(3[0-1]))\W*(числ\w))'
 re_every_day = re_every + r'((?P<day_number>[1-9][0-9]*)?\W*(день\b|дн\w?\w?))'
 re_day = r'((?P<day_number>>[1-9][0-9]*)\W*(день\b|дн\w?\w?))'
@@ -442,6 +445,8 @@ re_minute = r'\bв?\W*(?P<min>([1-9])|([1-5][0-9]))\W*(м|мин(ут\w?)?)\b'
 
 re_every_second = re_every + r'\b(?P<sec>[1-9][0-9]*)?\W*((с\b)|сек(унд\w?)?)\b'
 re_second = r'\bв?\W*(?P<sec>([1-9])|([1-5][0-9]))\W*((с\b)|сек(унд\w?)?)\b'
+
+re_starting_with = r'\bначиная\W*с?\W*'
 
 parsers = []
 
@@ -643,7 +648,7 @@ def parse_hour_minute_second(source: str):
         return match, Hour(int(match['hour'])), Minute(int(match['min'])), Second(int(match['sec']))
 
 
-@parser(EveryHour, Hour, EveryMinute, Minute, EverySecond, Second)
+@parser(EveryHour, Hour, EveryMinute, Minute)
 def parse_hour_minute(source: str):
     match = re.search(re_hour_minute, source)
     if match:
@@ -717,6 +722,15 @@ def parse_second(source: str):
 
 def parse_schedule(source: str):
     source = source.lower()
+
+    starting_with_match = re.search(re_starting_with, source)
+    if starting_with_match:
+        starting_with_string = source[starting_with_match.end():]
+        start_date_time, remaining_string = datetimeparser.parse_date_time(starting_with_string)
+        source = source[:starting_with_match.start()] + remaining_string
+    else:
+        start_date_time = datetime.datetime.now()
+
     components = []
     used_components = set()
     for parser_func in parsers:
@@ -733,7 +747,14 @@ def parse_schedule(source: str):
     if not components:
         return None, source
 
-    return Schedule(datetime.datetime.now(), components), source
+    new_schedule = Schedule(start_date_time, components)
+    if isinstance(new_schedule.root, AnyYear):
+        next_date_time = new_schedule.get_next_datetime(start_date_time)
+        year_component = Year(next_date_time.year)
+        year_component.add_child(new_schedule.root.child)
+        new_schedule.root = year_component
+
+    return new_schedule, source
 
 
 def schedule_from_datetime(source: datetime.datetime):

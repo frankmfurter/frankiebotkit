@@ -1,28 +1,10 @@
+import asyncio
 import logging
+from typing import Self
 
 import aiosqlite
 
-from .dbstorable import DBStorable
-
 logger = logging.getLogger("bot.database")
-
-
-class DBUpdateError(Exception):
-    def __init__(self, message, obj):
-        super().__init__(message)
-        self.obj = obj
-
-
-class ACursor:
-    def __init__(self, conn):
-        self.conn = conn
-
-    async def __aenter__(self):
-        self.cursor = await self.conn.cursor()
-        return self.cursor
-
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        await self.cursor.close()
 
 
 class Connection:
@@ -40,151 +22,275 @@ class Connection:
         await self.conn.close()
 
 
-class Table:
-    def __new__(cls, db, name, data_class):
-        if not issubclass(data_class, DBStorable):
-            raise TypeError("Tables can only be created for DBStorable objects")
-        return super().__new__(cls)
-
-    def __init__(self, db, name: str, data_class: type):
-        self.db = db
-        self.name = name
-        self.data_class = data_class
-
-    async def create_new_table(self):
-        async with Connection(self.db.dbname) as cursor:
-            await cursor.execute(f"DROP TABLE IF EXISTS {self.name}")
-            await cursor.execute(
-                f'CREATE TABLE {self.name} ({self.data_class.get_query_create_columns_string()})')
-            await cursor.execute("pragma journal_mode=wal;")
-
-    async def update_table(self):
-        async with Connection(self.db.dbname) as cursor:
-            await cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (self.name,))
-            if not await cursor.fetchone():
-                await self.create_new_table()
-                return
-            await cursor.execute(f"PRAGMA TABLE_INFO({self.name})")
-            columns = [t[1] for t in await cursor.fetchall()]
-            attributes = self.data_class.get_storable_attributes()
-            for attribute, attribute_properties in attributes.items():
-                if attribute not in columns:
-                    try:
-                        await cursor.execute(f"ALTER TABLE {self.name} ADD {attribute} {attribute_properties}")
-                        logger.info(f"Added new column {attribute} to the table {self.name}")
-                    except aiosqlite.OperationalError as error:
-                        logger.warning(f"Can't add column '{attribute}':", error)
-                        logger.warning(f"Creating new table. Corrupted table will be renamed to {self.name}_corrupted")
-                        await cursor.execute(f"DROP TABLE IF EXISTS {self.name}_corrupted")
-                        await cursor.execute(f"ALTER TABLE {self.name} RENAME TO {self.name}_corrupted")
-                        await self.create_new_table()
-                        return
-
-    async def remove_object(self, key):
-        async with Connection(self.db.dbname) as cursor:
-            return await self._remove_entry(cursor, key)
-
-    async def retrieve_raw(self, key):
-        async with Connection(self.db.dbname) as cursor:
-            await cursor.execute(f"SELECT {self.data_class.get_query_columns_string(True)} FROM {self.name} WHERE "
-                                 f"{self.data_class.get_primary_key()} = ?",
-                                 (key,))
-            return await cursor.fetchone()
-
-    async def retrieve_object(self, key):
-        async with Connection(self.db.dbname) as cursor:
-            return await self._retrieve_entry(cursor, key)
-
-    async def retrieve_objects(self, criteria=None) -> list:
-        async with Connection(self.db.dbname) as cursor:
-            criteria_string = f" WHERE {criteria}" if criteria else ""
-            await cursor.execute(
-                f"SELECT {self.data_class.get_query_columns_string(True)} FROM {self.name}" + criteria_string)
-            data = await cursor.fetchall()
-            res = []
-            for obj in data:
-                res.append(self.data_class().load_from_tuple(obj))
-            return res
-
-    async def retrieve_objects_by_datetime(self, start, end) -> list:
-        if not start and not end:
-            return []
-        criteria = ""
-        if start:
-            criteria += f"date_time >= '{start.isoformat()}'"
-            if end:
-                criteria += " and "
-        if end:
-            criteria += f"date_time <= '{end.isoformat()}'"
-        return await self.retrieve_objects(criteria)
-
-    async def _retrieve_table(self, cursor):
-        await cursor.execute(f"SELECT {self.data_class.get_query_columns_string()} FROM {self.name}")
-        res = await cursor.fetchall()
-        return res
-
-    async def _insert_entry(self, cursor, obj: DBStorable):
-        if not isinstance(obj, self.data_class):
-            raise TypeError("Tried to store", type(obj), "but this table can only store", self.data_class)
-        await cursor.execute(f"INSERT INTO {self.name} ({obj.get_query_columns_string()}) "
-                             f"VALUES ({obj.get_query_values_string()})",
-                             obj.get_query_values_list())
-        return cursor.lastrowid
-
-    async def _retrieve_entry(self, cursor, key):
-        await cursor.execute(f"SELECT {self.data_class.get_query_columns_string(True)} FROM {self.name}"
-                             f" WHERE {self.data_class.get_primary_key()} = ?",
-                             (key,))
-        res = await cursor.fetchone()
-        if res:
-            return self.data_class().load_from_tuple(res)
-        return None
-
-    async def _remove_entry(self, cursor, key):
-        await cursor.execute(f"DELETE FROM {self.name} WHERE {self.data_class.get_primary_key()} = ?",
-                             (key,))
-
-    async def _update_entry(self, cursor, obj: DBStorable, key):
-        if not isinstance(obj, self.data_class):
-            raise TypeError("Tried to store", type(obj), "but this table can only store", self.data_class)
-        await cursor.execute(f"UPDATE {self.name} SET {obj.get_query_update_string()} "
-                             f"WHERE {obj.get_primary_key()} = ?",
-                             (*obj.get_query_values_list(), key))
-
-    async def _replace_entry(self, cursor, obj: DBStorable, key):
-        if not isinstance(obj, self.data_class):
-            raise TypeError("Tried to store", type(obj), "but this table can only store", self.data_class)
-        await cursor.execute(f"REPLACE INTO {self.name} ({obj.get_query_columns_string()}) "
-                             f"VALUES ({obj.get_query_values_string()})",
-                             obj.get_query_values_list())
-        return cursor.lastrowid
-
-    async def store_object(self, obj: DBStorable, key: int | None = None):
-        async with Connection(self.db.dbname) as cursor:
-            logger.debug(f'Storing object: {vars(obj)}')
-            if obj.get_primary_key() != 'rowid':
-                key = getattr(obj, obj.get_primary_key(), None)
-            # elif not key:
-            #    raise DBUpdateError("object " + str(obj) + " has no primary key field. "
-            #                                              "Please supply a key in a function call", obj)
-            if key:
-                try:
-                    logger.debug(f"replacing object: {obj.get_query_values_list()}")
-                    row_id = await self._replace_entry(cursor, obj, key)
-                except aiosqlite.OperationalError:
-                    logger.error(f"Table misconfigured! Updating table: {self.name}")
-                    await self.update_table()
-                    row_id = await self.store_object(obj, key)
-            else:
-                logger.debug(f"inserting new object: {obj.get_query_values_list()}")
-                row_id = await self._insert_entry(cursor, obj)
-            logger.debug(f"-------object stored with id{row_id}-------")
-            return row_id
-
-
 class DatabaseManager:
     dbname: str
+    stored_classes = {}
+    simple_set_relations = set()
+    _instance = None
 
-    def __init__(self, dbname: str):
-        self.dbname = dbname
-        # asyncio.create_task(self.connect())
+    def __new__(cls, dbname=None):
+        if dbname:
+            cls.dbname = dbname
+        if not cls._instance:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    @classmethod
+    def connect(cls):
+        return Connection(cls.dbname)
+
+    @classmethod
+    async def load_objects_from_table(cls, table_name):
+        async with cls.connect() as cursor:
+            logger.info(f'loading objects from table {table_name}')
+            await cursor.execute(f"PRAGMA TABLE_INFO({table_name})")
+            columns = [t[1] for t in await cursor.fetchall()]
+            await cursor.execute(f'SELECT * FROM {table_name}')
+            res = await cursor.fetchall()
+            objects = []
+            for row in res:
+                values = dict(zip(columns, row))
+                class_name = values['class_name']
+                objects.append(cls.stored_classes[class_name].from_dict(values))
+            return objects
+
+    @classmethod
+    async def update_tables(cls):
+        async with cls.connect() as cursor:
+            logger.info('preparing tables')
+            await cursor.execute("pragma journal_mode=wal;")
+            for stored_class in cls.stored_classes.values():
+                logger.debug(f'preparing table {stored_class.__table_name__} for {stored_class}')
+                table_name = stored_class.__table_name__
+                if not table_name:
+                    continue
+                await cursor.execute(
+                    f"CREATE TABLE IF NOT EXISTS {table_name} "
+                    f"(id INTEGER PRIMARY KEY AUTOINCREMENT, class_name TEXT NOT NULL)")
+
+                await cursor.execute(f"PRAGMA TABLE_INFO({table_name})")
+                columns = {t[1] for t in await cursor.fetchall()}
+                assert {"id", "class_name"} <= columns, (f"invalid table '{table_name}'.\n"
+                                                         f"Object tables must have 'id' and 'class_name' columns.\n"
+                                                         f"Add them manually or delete table "
+                                                         f"to have a valid one created automatically")
+
+                class_fields = set(stored_class.__db_fields__.keys())
+                logger.debug(f'existing columns: {columns}')
+                logger.debug(f'class fields: {class_fields}')
+                missing_columns = class_fields - columns
+                logger.debug(f'missing columns: {missing_columns}')
+                for missing_column in missing_columns:
+                    await cursor.execute(f"ALTER TABLE {table_name} ADD {missing_column}")
+                    logger.debug(f"Added new column {missing_column} to the table {table_name}")
+            for relation_name in cls.simple_set_relations:
+                logger.debug(f'preparing table {relation_name} to store a set relation')
+                await cursor.execute(
+                    f"CREATE TABLE IF NOT EXISTS {relation_name} "
+                    f"(id INTEGER, value, PRIMARY KEY(id, value))")
+
+
+class Field:
+
+    def __init__(self, save=None, load=None):
+        self.save_func = save
+        self.load_func = load
+
+    def __set_name__(self, owner, name):
+        owner.__db_fields__[name] = self
+        self.name = name
+        self.private_name = '_' + name
+
+    def __get__(self, obj, owner=None):
+        return getattr(obj, self.private_name, None)
+
+    def __set__(self, obj, value):
+        setattr(obj, self.private_name, value)
+
+    def convert_to_db_value(self, value):
+        if self.save_func:
+            return self.save_func(value)
+        return value
+
+    def convert_from_db_value(self, value):
+        if self.load_func:
+            return self.load_func(value)
+        return value
+
+
+class SimpleSetRelation:
+    def __set_name__(self, owner, name):
+        self.table_name = f'{owner.__name__}_{name}'
+        DatabaseManager.simple_set_relations.add(self.table_name)
+        self.name = name
+        self.owner = owner
+
+    def __get__(self, instance, owner):
+        if not instance:
+            return self
+
+        field_instance = self._SimpleSetRelation(instance, self)
+        setattr(instance, self.name, field_instance)
+        return field_instance
+
+    async def load_matching_any(self, *values):
+        async with DatabaseManager.connect() as cursor:
+            condition = ' OR '.join([f'value = ?'] * len(values))
+            await cursor.execute(f"SELECT id FROM {self.table_name} WHERE {condition} GROUP BY id",
+                                 values)
+            res = await cursor.fetchall()
+            return await asyncio.gather(*[self.owner.load(row[0]) for row in res])
+
+    class _SimpleSetRelation:
+        def __init__(self, instance, field):
+            self.instance = instance
+            self.field = field
+
+        async def add(self, *values):
+            async with DatabaseManager.connect() as cursor:
+                await cursor.executemany(f"REPLACE INTO {self.field.table_name} (id, value) "
+                                         f"VALUES ({self.instance.id}, ?)", [(value,) for value in values])
+
+        async def remove(self, *values):
+            async with DatabaseManager.connect() as cursor:
+                await cursor.executemany(f"DELETE FROM {self.field.table_name} "
+                                         f"WHERE id = {self.instance.id} AND value = ?",
+                                         [(value,) for value in values])
+
+        async def clear(self):
+            async with DatabaseManager.connect() as cursor:
+                await cursor.execute(f"DELETE FROM {self.field.table_name} WHERE id = {self.instance.id}")
+
+        async def get_all(self):
+            async with DatabaseManager.connect() as cursor:
+                await cursor.execute(f"SELECT value FROM {self.field.table_name} WHERE id = {self.instance.id}")
+                res = await cursor.fetchall()
+                return {row[0] for row in res}
+
+        async def check(self, value):
+            async with DatabaseManager.connect() as cursor:
+                await cursor.execute(f"SELECT COUNT(*) FROM {self.field.table_name} "
+                                     f"WHERE id = {self.instance.id} AND value = ?",
+                                     (value,))
+                res = await cursor.fetchone()
+                return res[0] > 0
+
+        async def set_all(self, source):
+            await self.clear()
+            await self.add(*source)
+
+
+class DBStorableMeta(type):
+    __db_fields__: dict
+
+    @classmethod
+    def __prepare__(metacls, name, bases):
+        __db_fields__ = {}
+        for base in bases:
+            if hasattr(base, '__db_fields__'):
+                __db_fields__.update(base.__db_fields__)
+        return {
+            '__db_fields__': __db_fields__
+        }
+
+    def __new__(mcs, *args, **kwargs):
+        cls = super().__new__(mcs, *args, **kwargs)
+        if not hasattr(cls, '__table_name__'):
+            return cls
+
+        DatabaseManager.stored_classes[cls.__name__] = cls
+        cls._columns_string = ', '.join(cls.__db_fields__.keys())
+        cls._values_placeholder_string = ', '.join(['?'] * len(cls.__db_fields__))
+
+        return cls
+
+
+class DBStorable(metaclass=DBStorableMeta):
+    __db_fields__: dict
+    __table_name__: str
+    id: int | None = None
+
+    @classmethod
+    async def load(cls, row_id) -> Self:
+        async with DatabaseManager.connect() as cursor:
+            logger.debug(f'loading object id{row_id} of type {cls.__name__} from table {cls.__table_name__}')
+            await cursor.execute(f'SELECT id, {cls._columns_string} FROM {cls.__table_name__} WHERE id = {row_id}')
+            res = await cursor.fetchone()
+            logger.debug(f'retrieved row {res}')
+            if res:
+                return cls.from_sequence(res)
+            return None
+
+    @classmethod
+    async def load_all(cls) -> list[Self]:
+        async with DatabaseManager.connect() as cursor:
+            logger.debug(f'loading objects of type {cls.__name__} from table {cls.__table_name__}')
+            await cursor.execute(f'SELECT id, {cls._columns_string} FROM {cls.__table_name__}')
+            res = await cursor.fetchall()
+            logger.debug(f'retrieved rows {res}')
+            objects = []
+            for row in res:
+                objects.append(cls.from_sequence(row))
+            return objects
+
+    @classmethod
+    def from_sequence(cls, seq):
+        obj = cls()
+        obj.id = seq[0]
+        for field, value in zip(cls.__db_fields__.values(), seq[1:]):
+            field.__set__(obj, field.convert_from_db_value(value))
+        return obj
+
+    @classmethod
+    def from_dict(cls, source_dict):
+        obj = cls()
+        obj.id = source_dict['id']
+        for field_name, field in cls.__db_fields__.items():
+            if field_name in source_dict:
+                field.__set__(obj, field.convert_from_db_value(source_dict[field_name]))
+        return obj
+
+    @classmethod
+    def from_object(cls, from_obj):
+        obj = cls()
+        obj.id = getattr(from_obj, 'id', None)
+        for field_name, field in cls.__db_fields__.items():
+            field.__set__(obj, getattr(from_obj, field_name, None))
+        return obj
+
+    async def save_to_db(self):
+        async with DatabaseManager.connect() as cursor:
+            values = [field.convert_to_db_value(field.__get__(self)) for field in self.__db_fields__.values()]
+            logger.debug(f'saving object {self} with values: {values}')
+            if self.id:
+                logger.debug(f'saving object with id {self.id}')
+                await cursor.execute(f"REPLACE INTO {self.__table_name__} "
+                                     f"(id, class_name, {self._columns_string}) "
+                                     f"VALUES ({self.id}, '{self.__class__.__name__}', "
+                                     f"{self._values_placeholder_string})",
+                                     values)
+                return
+            logger.debug(f'saving object without id')
+            await cursor.execute(f"REPLACE INTO {self.__table_name__} (class_name, {self._columns_string}) "
+                                 f"VALUES ('{self.__class__.__name__}', {self._values_placeholder_string})",
+                                 values)
+            self.id = cursor.lastrowid
+            logger.debug(f'new id: {self.id}')
+
+    async def remove_from_db(self):
+        async with DatabaseManager.connect() as cursor:
+            if not self.id:
+                return
+
+            logger.debug(f'deleting object {self} with id {self.id}')
+            await cursor.execute(f"DELETE FROM {self.__table_name__} "
+                                 f"WHERE id = ?",
+                                 (self.id,))
+
+    @classmethod
+    async def remove_from_db_by_id(cls, row_id):
+        async with DatabaseManager.connect() as cursor:
+            logger.debug(f'deleting object with id {row_id}')
+            await cursor.execute(f"DELETE FROM {cls.__table_name__} "
+                                 f"WHERE id = ?",
+                                 (row_id,))

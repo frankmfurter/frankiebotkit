@@ -226,3 +226,28 @@ def at_datetime_string(date_time: datetime.datetime, capitalize=False):
     weekday_phrase = days_of_week_phrase_list[date_time.weekday()]
     month_phrase = months_phrase_list[date_time.month]
     return start + weekday_phrase + str(date_time.day) + month_phrase + date_time.strftime("%H:%M")
+
+
+def parse_date_time(source):
+    parse_data = find_timedelta_substring(source)
+    if parse_data:
+        return parse_data.result, source[:parse_data.start_pos] + source[parse_data.end_pos:]
+
+    parse_date = find_date_substring(source)
+    if parse_date:
+        source = source[:parse_date.start_pos] + source[parse_date.end_pos:]
+        date = parse_date.result
+    else:
+        date = datetime.date.today()
+    parse_time = find_time_substring(source)
+    if parse_time:
+        source = source[:parse_time.start_pos] + source[parse_time.end_pos:]
+        time = parse_time.result
+    else:
+        time = datetime.time.min
+    if not parse_date and not parse_time:
+        return None, source
+
+    if time < datetime.datetime.now().time() and not parse_date:
+        date = date + datetime.timedelta(days=1)
+    return datetime.datetime.combine(date, time), source

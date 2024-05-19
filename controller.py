@@ -1,15 +1,15 @@
 import asyncio
 import datetime
+import functools
 import logging
 import re
-import functools
 
 import telegram
 from telegram import Update, Bot
 
-import exceptions
 import botmodel
 import datetimeparser
+import exceptions
 import schedule
 from botmodel import BotModel, BotUserRole, Message
 
@@ -20,28 +20,26 @@ max_timeout = 30
 
 
 class AuthRequestMessageMarkup(telegram.InlineKeyboardMarkup):
-    def __init__(self, user_to_auth, **_kwargs):
+    def __init__(self, user_to_auth, roles, **_kwargs):
         markup_list = []
         for role in BotUserRole:
-            if role.value:
-                if user_to_auth.role & role:
-                    checkmark = "✅"
-                    button = telegram.InlineKeyboardButton(
-                        f"{checkmark} Назначить роль {role.name}",
-                        callback_data=f"callback_revoke_role {user_to_auth.id} {role.value}"
-                    )
-                else:
-                    checkmark = "❎"
-                    button = telegram.InlineKeyboardButton(
-                        f"{checkmark} Назначить роль {role.name}",
-                        callback_data=f"callback_grant_role {user_to_auth.id} {role.value}"
-                    )
-            else:
+            if role in roles:
+                checkmark = "✅"
                 button = telegram.InlineKeyboardButton(
-                    f"Отозвать все роли",
-                    callback_data=f"callback_revoke_all_roles {user_to_auth.id}"
+                    f"{checkmark} Назначить роль {role}",
+                    callback_data=f"callback_revoke_role {user_to_auth.id} {role}"
+                )
+            else:
+                checkmark = "❎"
+                button = telegram.InlineKeyboardButton(
+                    f"{checkmark} Назначить роль {role}",
+                    callback_data=f"callback_grant_role {user_to_auth.id} {role}"
                 )
             markup_list.append([button])
+        markup_list.append([telegram.InlineKeyboardButton(
+            f"Отозвать все роли",
+            callback_data=f"callback_revoke_all_roles {user_to_auth.id}"
+        )])
         super().__init__(markup_list, **_kwargs)
 
 
@@ -205,7 +203,7 @@ class BotController:
     async def parse_command(self, update: Update):
         logger.info("Looking for a valid command...")
         text = update.message.text
-        command_match = re.match("/(\w+)", text)
+        command_match = re.match(r"/(\w+)", text)
         command_text = command_match.group(1)
         if command_text in self.commands:
             logger.info(f"Command detected: {command_text}")
@@ -224,7 +222,7 @@ class BotController:
         parsers = []
 
         @classmethod
-        def callback(cls, func=None, *, required_role: BotUserRole = BotUserRole.UNAUTHORIZED):
+        def callback(cls, func=None, *, required_role: BotUserRole = None):
             if func is None:
                 return functools.partial(cls.callback, required_role=required_role)
 
@@ -289,7 +287,7 @@ class BotController:
         if not update.message.text.startswith("/"):
             return False
 
-        command_match = re.match("/(\w+)", update.message.text)
+        command_match = re.match(r"/(\w+)", update.message.text)
         command_text = command_match.group(1)
         if command_text in self.commands:
             logger.info(f"Command detected: {command_text}")
@@ -323,26 +321,10 @@ class BotController:
 
         for request, new_schedule in reminders:
             logger.info("reminder request detected, creating a reminder")
-            await self.model.create_regular_text_reminder(
-                update.message.from_user,
-                request,
-                new_schedule,
-                update.message.message_id
-            )
-        return True
-
-    # @parser
-    async def text_reminder_parser(self, update):
-        reminders = parse_reminders(update.message.text)
-        if not reminders:
-            return False
-
-        for request, remind_at in reminders:
-            logger.info("reminder request detected, creating a reminder")
             await self.model.create_text_reminder(
                 update.message.from_user,
                 request,
-                remind_at,
+                new_schedule,
                 update.message.message_id
             )
         return True
@@ -375,21 +357,20 @@ class BotController:
         if await self.model.request_auth(bot_user):
             await self.bot.send_message(
                 chat_id=bot_user.id,
-                text=f"🔑  <b>Бот распознал вас как Админа Бота</b>",
+                text=r"🔑  <b>Бот распознал вас как Админа Бота</b>",
                 parse_mode="HTML",
             )
 
         text = f"🔑  Пользователь <b>{bot_user.text_name()}</b> запросил авторизацию"
         await self.notify_admins(Message(
             text=text,
-            reply_markup=AuthRequestMessageMarkup(bot_user)
+            reply_markup=AuthRequestMessageMarkup(bot_user, await bot_user.roles.get_all())
         ))
         return True
 
     @callback(required_role=BotUserRole.BOT_ADMIN)
-    async def callback_grant_role(self, query: telegram.CallbackQuery, user_id, role_id):
-        role = BotUserRole(int(role_id))
-        user_to_auth = await self.model.load_user(user_id)
+    async def callback_grant_role(self, query: telegram.CallbackQuery, user_id, role):
+        user_to_auth = await botmodel.BotUser.load(user_id)
         if not user_to_auth:
             logger_callbacks.error(f"user {query.from_user.first_name} requested "
                                    f"granting role {repr(role)} to an unfamiliar userid {user_id}")
@@ -402,13 +383,12 @@ class BotController:
         await self.edit_message_markup(
             query.message.chat.id,
             query.message.id,
-            AuthRequestMessageMarkup(user_to_auth)
+            AuthRequestMessageMarkup(user_to_auth, await user_to_auth.roles.get_all())
         )
 
     @callback(required_role=BotUserRole.BOT_ADMIN)
-    async def callback_revoke_role(self, query: telegram.CallbackQuery, user_id, role_id):
-        role = BotUserRole(int(role_id))
-        user_to_auth = await self.model.load_user(user_id)
+    async def callback_revoke_role(self, query: telegram.CallbackQuery, user_id, role):
+        user_to_auth = await botmodel.BotUser.load(user_id)
         if not user_to_auth:
             logger_callbacks.error(f"user {query.from_user.first_name} requested "
                                    f"revoking role {repr(role)} from an unfamiliar userid {user_id}")
@@ -420,12 +400,12 @@ class BotController:
         await self.edit_message_markup(
             query.message.chat.id,
             query.message.id,
-            AuthRequestMessageMarkup(user_to_auth)
+            AuthRequestMessageMarkup(user_to_auth, await user_to_auth.roles.get_all())
         )
 
     @callback(required_role=BotUserRole.BOT_ADMIN)
     async def callback_revoke_all_roles(self, query: telegram.CallbackQuery, user_id):
-        user_to_auth = await self.model.load_user(user_id)
+        user_to_auth = await botmodel.BotUser.load(user_id)
         if not user_to_auth:
             logger_callbacks.error(f"user {query.from_user.first_name} requested "
                                    f"revoking all roles from an unfamiliar userid {user_id}")
@@ -435,10 +415,10 @@ class BotController:
         logger_callbacks.info(f"user {query.from_user.first_name} requested "
                               f"revoking all roles from user {user_to_auth.first_name}")
         await self.model.revoke_all_roles(user_to_auth)
-        await self.model.controller.edit_message_markup(
+        await self.edit_message_markup(
             query.message.chat.id,
             query.message.id,
-            AuthRequestMessageMarkup(user_to_auth)
+            AuthRequestMessageMarkup(user_to_auth, await user_to_auth.roles.get_all())
         )
 
     ###########
@@ -491,18 +471,20 @@ def parse_reminders(text):
     return reminders
 
 
+def parse_schedule(text):
+    parse_data = datetimeparser.find_timedelta_substring(text)
+    if parse_data:
+        return (schedule.schedule_from_datetime(parse_data.result),
+                text[:parse_data.start_pos] + text[parse_data.end_pos:])
+    else:
+        return schedule.parse_schedule(text)
+
+
 def parse_regular_reminders(text):
     reminders = []
     for request in detect_reminder_requests(text):
         logger.debug(f"parsing reminder: {request}")
-        parse_data = datetimeparser.find_timedelta_substring(request)
-        logger.debug(f"parsed data: {parse_data}")
-        if parse_data:
-            logger.debug("detected timedelta string")
-            new_schedule = schedule.schedule_from_datetime(parse_data.result)
-            request = request[:parse_data.start_pos] + request[parse_data.end_pos:]
-        else:
-            new_schedule, request = schedule.parse_schedule(request)
+        new_schedule, request = parse_schedule(request)
         if new_schedule:
             logger.debug(f"parsed schedule: {schedule.Schedule.string_from_schedule(new_schedule)}")
             reminders.append((request, new_schedule))
