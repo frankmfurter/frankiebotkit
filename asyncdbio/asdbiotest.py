@@ -1,6 +1,3 @@
-import asyncio
-import logging
-
 from asyncdbio import *
 
 logger = logging.getLogger()

@@ -1,22 +1,42 @@
 import asyncio
 import json
 import logging.config
+import os
 
-from botmodel import BotModel
-from controller import BotController
+import dotenv
 
-with open("logConfig.json") as config_file:
+import botmodel
+import controller
+
+log_config_filename = 'logConfig.json'
+
+with (open(log_config_filename) as config_file):
     log_config = json.load(config_file)
     logging.config.dictConfig(log_config)
+    logger = logging.getLogger('root')
+    logger.info(f'Loaded config {log_config_filename}')
 
 
 async def main():
-    with open('token.cfg', 'r') as config:
-        auth_token = config.readline()
-    config_name = 'settings.json'
-    model = BotModel(config_name)
-    controller = BotController(auth_token, model)
-    await model.start()
+    dotenv.load_dotenv()
+    is_cloud_hosted = "CLOUD_HOSTED" in os.environ and os.environ["CLOUD_HOSTED"]
+    is_prod = "PROD" in os.environ and os.environ["PROD"]
+    if is_cloud_hosted:
+        auth_token = os.environ["BOT_TOKEN"]
+        logger.info(f'Running in Amvera cloud. Token retrieved from environment.')
+    else:
+        with open('token.cfg', 'r') as config:
+            auth_token = config.readline()
+            logger.info(f'Running on local machine. Token retrieved from cfg.')
+    if is_prod:
+        config_name = 'settings_prod.json'
+        logger.info(f'Running with PROD SETTINGS!')
+    else:
+        config_name = 'settings.json'
+        logger.info(f'Running with dev settings.')
+    botmodel.load_config(config_name)
+    controller.init(auth_token)
+    await botmodel.start()
 
 
 if __name__ == '__main__':

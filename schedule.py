@@ -20,6 +20,7 @@ def save_component(name_string):
 
 class ScheduleComponent:
     child: Self | None
+    __match_args__ = ('number',)
 
     def __init__(self, number: int = 0):
         self.number = number
@@ -85,15 +86,7 @@ class ScheduleComponent:
         return child_result
 
 
-@save_component('year')
-class Year(ScheduleComponent):
-    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
-        return datetime.datetime(
-            year=self.number,
-            month=1,
-            day=1
-        )
-
+class YearBase(ScheduleComponent):
     def _start_of_cur_unit(self, dt: datetime.datetime) -> datetime.datetime:
         return datetime.datetime(
             year=dt.year,
@@ -109,8 +102,18 @@ class Year(ScheduleComponent):
         )
 
 
+@save_component('year')
+class Year(YearBase):
+    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
+        return datetime.datetime(
+            year=self.number,
+            month=1,
+            day=1
+        )
+
+
 @save_component('every_year')
-class EveryYear(Year):
+class EveryYear(YearBase):
     def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
         next_year = self._calculate_next_unitless(origin.year, current.year, self.number)
         return datetime.datetime(
@@ -121,7 +124,7 @@ class EveryYear(Year):
 
 
 @save_component('any_year')
-class AnyYear(Year):
+class AnyYear(YearBase):
     def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
         return datetime.datetime(
             year=current.year,
@@ -130,15 +133,7 @@ class AnyYear(Year):
         )
 
 
-@save_component('month')
-class Month(ScheduleComponent):
-    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
-        return datetime.datetime(
-            year=origin.year,
-            month=self.number,
-            day=1
-        )
-
+class MonthBase(ScheduleComponent):
     def _start_of_cur_unit(self, dt: datetime.datetime) -> datetime.datetime:
         return datetime.datetime(
             year=dt.year,
@@ -155,8 +150,18 @@ class Month(ScheduleComponent):
         )
 
 
+@save_component('month')
+class Month(MonthBase):
+    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
+        return datetime.datetime(
+            year=origin.year,
+            month=self.number,
+            day=1
+        )
+
+
 @save_component('every_month')
-class EveryMonth(Month):
+class EveryMonth(MonthBase):
     def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
         origin_months = origin.year * 12 + origin.month
         current_months = current.year * 12 + current.month
@@ -176,15 +181,7 @@ class EveryMonth(Month):
         )
 
 
-@save_component('week')
-class Week(ScheduleComponent):
-    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
-        next_day = origin.toordinal() - origin.weekday() + self.number * 7 - 7
-        return datetime.datetime.combine(
-            datetime.date.fromordinal(next_day),
-            datetime.time()
-        )
-
+class WeekBase(ScheduleComponent):
     def _start_of_cur_unit(self, dt: datetime.datetime) -> datetime.datetime:
         start_day = dt.toordinal() - dt.weekday()
         return datetime.datetime.combine(
@@ -200,8 +197,18 @@ class Week(ScheduleComponent):
         )
 
 
+@save_component('week')
+class Week(WeekBase):
+    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
+        next_day = origin.toordinal() - origin.weekday() + self.number * 7 - 7
+        return datetime.datetime.combine(
+            datetime.date.fromordinal(next_day),
+            datetime.time()
+        )
+
+
 @save_component('every_week')
-class EveryWeek(Week):
+class EveryWeek(WeekBase):
     def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
         origin_day = origin.toordinal() - origin.weekday()
         current_day = current.toordinal() - current.weekday()
@@ -212,15 +219,7 @@ class EveryWeek(Week):
         )
 
 
-@save_component('day')
-class Day(ScheduleComponent):
-    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
-        next_day = origin.toordinal() + self.number - 1
-        return datetime.datetime.combine(
-            datetime.date.fromordinal(next_day),
-            datetime.time()
-        )
-
+class DayBase(ScheduleComponent):
     def _start_of_cur_unit(self, dt: datetime.datetime) -> datetime.datetime:
         return datetime.datetime.combine(
             dt.date(),
@@ -235,8 +234,18 @@ class Day(ScheduleComponent):
         return new_dt + datetime.timedelta(days=1)
 
 
+@save_component('day')
+class Day(DayBase):
+    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
+        next_day = origin.toordinal() + self.number - 1
+        return datetime.datetime.combine(
+            datetime.date.fromordinal(next_day),
+            datetime.time()
+        )
+
+
 @save_component('every_day')
-class EveryDay(Day):
+class EveryDay(DayBase):
     def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
         origin_day = origin.toordinal()
         current_day = current.toordinal()
@@ -247,11 +256,7 @@ class EveryDay(Day):
         )
 
 
-@save_component('hour')
-class Hour(ScheduleComponent):
-    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
-        return self._start_of_cur_unit(origin) + datetime.timedelta(hours=self.number)
-
+class HourBase(ScheduleComponent):
     def _start_of_cur_unit(self, dt: datetime.datetime) -> datetime.datetime:
         return dt.replace(minute=0, second=0, microsecond=0)
 
@@ -259,8 +264,14 @@ class Hour(ScheduleComponent):
         return self._start_of_cur_unit(dt) + datetime.timedelta(hours=1)
 
 
+@save_component('hour')
+class Hour(HourBase):
+    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
+        return self._start_of_cur_unit(origin) + datetime.timedelta(hours=self.number)
+
+
 @save_component('every_hour')
-class EveryHour(Hour):
+class EveryHour(HourBase):
     def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
         origin_hour = origin.toordinal() * 24 + origin.hour
         current_hour = current.toordinal() * 24 + current.hour
@@ -271,11 +282,7 @@ class EveryHour(Hour):
         )
 
 
-@save_component('minute')
-class Minute(ScheduleComponent):
-    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
-        return self._start_of_cur_unit(origin) + datetime.timedelta(minutes=self.number)
-
+class MinuteBase(ScheduleComponent):
     def _start_of_cur_unit(self, dt: datetime.datetime) -> datetime.datetime:
         return dt.replace(second=0, microsecond=0)
 
@@ -283,8 +290,14 @@ class Minute(ScheduleComponent):
         return self._start_of_cur_unit(dt) + datetime.timedelta(minutes=1)
 
 
+@save_component('minute')
+class Minute(MinuteBase):
+    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
+        return self._start_of_cur_unit(origin) + datetime.timedelta(minutes=self.number)
+
+
 @save_component('every_minute')
-class EveryMinute(Minute):
+class EveryMinute(MinuteBase):
     def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
         origin_minute = origin.toordinal() * 1440 + origin.hour * 60 + origin.minute
         current_minute = current.toordinal() * 1440 + current.hour * 60 + current.minute
@@ -297,11 +310,7 @@ class EveryMinute(Minute):
         )
 
 
-@save_component('second')
-class Second(ScheduleComponent):
-    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
-        return self._start_of_cur_unit(origin) + datetime.timedelta(seconds=self.number)
-
+class SecondBase(ScheduleComponent):
     def _start_of_cur_unit(self, dt: datetime.datetime) -> datetime.datetime:
         return dt.replace(microsecond=0)
 
@@ -309,8 +318,14 @@ class Second(ScheduleComponent):
         return self._start_of_cur_unit(dt) + datetime.timedelta(seconds=1)
 
 
+@save_component('second')
+class Second(SecondBase):
+    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
+        return self._start_of_cur_unit(origin) + datetime.timedelta(seconds=self.number)
+
+
 @save_component('every_second')
-class EverySecond(Second):
+class EverySecond(SecondBase):
     def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
         origin_second = origin.toordinal() * 86400 + origin.hour * 3600 + origin.minute * 60 + origin.second
         current_second = current.toordinal() * 86400 + current.hour * 3600 + current.minute * 60 + current.second
@@ -360,6 +375,115 @@ class Schedule:
         if not current_datetime:
             return None
         return self.root.get_next_datetime(self.origin_datetime, current_datetime)
+
+    def transcribe(self):
+        components = []
+        component = self.root
+
+        transcription = ''
+
+        while component:
+            components.append(component)
+            component = component.child
+
+        segment = ''
+        rest = []
+
+        while components:
+            match components:
+                case EveryYear(1), Month(month), Day(day), *rest:
+                    segment = f'каждое {day} {format_month(month, 'а', 'я')}'
+
+                case Year(year), Month(month), Day(day), *rest:
+                    segment = f'{day} {format_month(month, 'а', 'я')} {year} года'
+
+                case EveryYear(1), Month(month), *rest:
+                    segment = f'каждый {format_month(month)}'
+
+                case Year(year), Month(month), *rest:
+                    segment = f'в {format_month(month, 'е')} {year} года'
+
+                case EveryYear(year), *rest:
+                    segment = f'каждый {empty_str_if_one(year)}год'
+
+                case Year(year), *rest:
+                    segment = f'в {year} году'
+
+                case EveryMonth(1), Day(day), *rest:
+                    segment = f'каждое {day} число'
+
+                case EveryMonth(month), Day(day), *rest:
+                    segment = f'каждые {month} месяца {day} числа'
+
+                case Month(month), Day(day), *rest:
+                    segment = f'{day} {format_month(month, 'а', 'я')}'
+
+                case EveryMonth(month), *rest:
+                    segment = f'каждый {empty_str_if_one(month)}месяц'
+
+                case Month(month), *rest:
+                    segment = format_month(month)
+
+                case EveryWeek(week), Day(day), *rest:
+                    segment = (f'кажд{day_of_the_week_inflection_list[day]} '
+                               f'{empty_str_if_one(week)}{on_day_of_the_week_phrase_list[day]}')
+
+                case Week(week), Day(day), *rest:
+                    segment = f'в {empty_str_if_one(week)}{on_day_of_the_week_phrase_list[day]}'
+
+                case EveryWeek(week), *rest:
+                    segment = f'каждую {empty_str_if_one(week)}неделю'
+
+                case Week(week), *rest:
+                    segment = f'на {week} неделе'
+
+                case EveryDay(day), *rest:
+                    segment = f'каждый {empty_str_if_one(day)}день'
+
+                case Day(day), *rest:
+                    segment = f'на {day} день'
+
+                case Hour(hour), Minute(minute), Second(second), *rest:
+                    segment = 'в %(h)02d:%(m)02d:%(s)02d' % {'h': hour, 'm': minute, 's': second}
+
+                case Hour(hour), Minute(minute), *rest:
+                    segment = 'в %(h)02d:%(m)02d' % {'h': hour, 'm': minute}
+
+                case Hour(hour), *rest:
+                    segment = f'в {hour}ч'
+
+                case EveryHour(1), *rest:
+                    segment = 'каждый час'
+
+                case EveryHour(hour), *rest:
+                    segment = f'каждые {hour}ч'
+
+                case Minute(minute), *rest:
+                    segment = f'в {minute}мин'
+
+                case EveryMinute(1), *rest:
+                    segment = 'каждую минуту'
+
+                case EveryMinute(minute), *rest:
+                    segment = f'каждые {minute}мин'
+
+                case Second(second), *rest:
+                    segment = f'в {second}сек'
+
+                case EverySecond(1), *rest:
+                    segment = 'каждую секунду'
+
+                case EverySecond(second), *rest:
+                    segment = f'каждые {second}сек'
+
+                case unknown_component, *rest:
+                    logging.warning(f"can't transcribe schedule component: {unknown_component}")
+                    segment = ''
+
+            transcription += f'{segment} '
+            components = rest
+
+        return transcription
 
 
 days_of_week_lookup = {
@@ -767,3 +891,70 @@ def schedule_from_datetime(source: datetime.datetime):
         Second(source.second)
     ]
     return Schedule(datetime.datetime.now(), components)
+
+
+month_names_list = [
+    'январь',
+    'февраль',
+    'март',
+    'апрель',
+    'май',
+    'июнь',
+    'июль',
+    'август',
+    'сентябрь',
+    'октябрь',
+    'ноябрь',
+    'декабрь'
+]
+
+day_of_the_week_inflection_list = [
+    '',
+    'ый',
+    'ый',
+    'ую',
+    'ый',
+    'ую',
+    'ую',
+    'ое'
+]
+
+on_day_of_the_week_phrase_list = [
+    '',
+    'понедельник',
+    'вторник',
+    'среду',
+    'четверг',
+    'пятницу',
+    'субботу',
+    'воскресенье'
+]
+
+day_of_the_week_preposition_list = [
+    '',
+    'в',
+    'во',
+    'в',
+    'в',
+    'в',
+    'в',
+    'в'
+]
+
+
+def format_month(month_idx, ending=None, replace_ending=None):
+    month_string = month_names_list[month_idx - 1]
+    if not ending:
+        return month_string
+
+    if replace_ending and month_string.endswith(('ь', 'й')):
+        return month_string.rstrip('ьй') + replace_ending
+
+    return month_string.rstrip('ьй') + ending
+
+
+def empty_str_if_one(value):
+    if value == 1:
+        return ''
+
+    return f'{value} '
