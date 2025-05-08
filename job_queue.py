@@ -1,12 +1,37 @@
 import asyncio
 import logging
 
-import botmodel
+import frankiebotkit.botmodel as botmodel
+import frankiebotkit.schedule as schedule
+import datetime
+from frankiebotkit.asyncdbio import DBStorable, DataField
 
 logger_queue = logging.getLogger("bot.job_queue")
 
 queue = []
 not_empty = asyncio.locks.Event()
+
+
+class BotJob(DBStorable):
+    __table_name__ = 'bot_jobs'
+    schedule = schedule.ScheduleField()
+    data = DataField()
+    date_time: datetime.datetime = None
+
+    async def execute(self):
+        pass
+
+    async def on_execution_finish(self):
+        next_dt = self.schedule.get_next_datetime(botmodel.now() + datetime.timedelta.resolution)
+        if not next_dt:
+            await self.remove_from_db()
+            return
+        logger_queue.debug(f"Reinserting regular job {self} at {next_dt} after execution on {self.date_time}")
+        self.date_time = next_dt
+        insert(self)
+
+    def __repr__(self):
+        return f'{self.__class__.__name__} next datetime:{self.date_time}'
 
 
 def insert(new_job):

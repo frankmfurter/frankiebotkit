@@ -2,9 +2,9 @@ from typing import Self
 
 import telegram
 
-import controller
-import messages
-import responseprocessors
+import frankiebotkit.controller as controller
+import frankiebotkit.messages as messages
+import frankiebotkit.responseprocessors as responseprocessors
 
 
 class ChatInputDialogRP(responseprocessors.ChatResponseProcessor):
@@ -35,7 +35,7 @@ class ChatInputQueryMessage(messages.BotMessage):
         opts['reply_markup'] = telegram.ForceReply(selective=True)
         return opts
 
-    async def on_click(self, click_data, user):
+    async def on_click(self, user, callback, *args):
         await responseprocessors.clear_processor(self.chat_id)
         await controller.delete_message(self.chat_id, self.message_id)
 
@@ -67,7 +67,7 @@ class ChatInputTestMessage(messages.BotMessage):
             messages.SingleActionBlock('test input', 'test')
         )
 
-    async def on_click(self, click_data, user):
+    async def on_click(self, user, callback, *args):
         await start_chat_input(
             chat_id=self.chat_id,
             message_id=self.id,

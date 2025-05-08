@@ -1,9 +1,7 @@
-import json
 import logging
 from typing import Self
 
-import controller
-from asyncdbio import Field, DBStorable, DataField
+from frankiebotkit.asyncdbio import DBStorable, DataField
 
 logger = logging.getLogger("bot.response_processor")
 

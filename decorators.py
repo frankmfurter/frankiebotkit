@@ -1,9 +1,9 @@
 import functools
 import logging
 
-import exceptions
-from rolemanager import BotUserRole
-import rolemanager
+import frankiebotkit.exceptions as exceptions
+from frankiebotkit.rolemanager import BotUserRole
+import frankiebotkit.rolemanager as rolemanager
 
 logger_callbacks = logging.getLogger("bot.callbacks")
 

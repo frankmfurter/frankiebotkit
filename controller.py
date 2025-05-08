@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import logging
 import re
 import time
@@ -6,17 +7,20 @@ import time
 import telegram
 from telegram import Update, Bot
 
-import botmodel
-import exceptions
-import responseprocessors
-from decorators import parser_func, command_func, commands, parsers, update_processor_func, update_processors
-from settings import settings
+import frankiebotkit.botmodel as botmodel
+import frankiebotkit.exceptions as exceptions
+import frankiebotkit.responseprocessors as responseprocessors
+from .asyncdbio import state
+from .decorators import parser_func, command_func, commands, parsers, update_processor_func, update_processors
+from .settings import settings
 
 logger = logging.getLogger("bot.controller")
 logger_chat_access = logging.getLogger("bot.chat_access")
 
 max_timeout = 30
-send_message_timeout = 10
+send_message_timeout = 15
+
+service_commands_enabled = True
 
 bot: Bot | None = None
 application_token: str | None = None
@@ -37,7 +41,29 @@ def init(new_application_token: str):
     get_updates_loop = asyncio.create_task(get_updates())
 
 
+is_online = True
+last_offline_log = None
+async def log_unavailable_time():
+    global is_online
+    global last_offline_log
+    if is_online:
+        is_online = False
+        last_online = await state.last_online.get_value()
+        last_offline_log = botmodel.now()
+        downtime = botmodel.now() - last_online
+        await state.downtime.save_value(downtime.total_seconds())
+    else:
+        downtime = botmodel.now() - last_offline_log
+        last_offline_log = botmodel.now()
+        await state.downtime.save_value(downtime.total_seconds())
+
+
 async def get_updates():
+    await log_unavailable_time()
+    global is_online
+    is_online = True
+    last_online = await state.last_online.get_value()
+    logger.info(f"Bot has been offline for {botmodel.now() - last_online}")
     logger.info("Starting updates polling loop")
     global bot
     while True:
@@ -53,12 +79,15 @@ async def get_updates():
                     init_success = True
                 except (asyncio.TimeoutError, telegram.error.TimedOut):
                     logger.error("Bot initialization timed out. Retrying...")
+                    await log_unavailable_time()
                 except telegram.error.RetryAfter as exc:
-                    logger.error(f"Flood control exceeded. Retyring after {exc.retry_after}")
+                    logger.error(f"Flood control exceeded. Retrying after {exc.retry_after}")
+                    await log_unavailable_time()
                     await asyncio.sleep(exc.retry_after)
                 except telegram.error.NetworkError as exc:
                     logger.error(f"Couldn't initialize because of a network error: {exc.message}. "
                                  f"Retrying after {init_timeout} seconds...")
+                    await log_unavailable_time()
                     await asyncio.sleep(init_timeout)
                     init_timeout *= 2
                     init_timeout = min(init_timeout, max_timeout)
@@ -66,18 +95,24 @@ async def get_updates():
             while bot:
                 try:
                     await asyncio.wait_for(get_update(), 12)
+                    is_online = True
+                    await state.last_online.save_value(botmodel.now())
                 except (asyncio.TimeoutError, telegram.error.TimedOut):
                     logger.error("Bot update retrieval timed out. Shutting down...")
                     await asyncio.wait_for(bot.shutdown(), 5)
+                    await log_unavailable_time()
                     bot = None
                 except telegram.error.NetworkError as exc:
                     logger.error(f"Couldn't initialize because of a network error: {exc.message}. Shutting down...")
+                    await log_unavailable_time()
         except Exception as exc:
             logger.exception(exc)
+            await log_unavailable_time()
         finally:
             if bot:
                 await asyncio.wait_for(bot.shutdown(), 5)
         logger.error("Bot connection stopped working. Restarting...")
+        await log_unavailable_time()
 
 
 async def get_update():
@@ -114,74 +149,79 @@ async def send_message(chat_id, **options):
     finished = False
     start_time = time.time()
     message = None
+    sender = bot.send_message
+    match options:
+        case {'photo': _}:
+            sender = bot.send_photo
+        case {'document': _}:
+            sender = bot.send_document
     while not finished:
         try:
-            message = await bot.send_message(
+            message = await sender(
                 chat_id=chat_id,
                 parse_mode="HTML",
                 **options
             )
-            finished = True
+            log = botmodel.MessageLog.from_message(message)
+            await log.save_to_db()
+            return log
         except telegram.error.TimedOut:
             if time.time() - start_time > send_message_timeout:
-                finished = True
+                logger.warning(f'Message timed out after {time.time() - start_time}')
+                return None
         except Exception as exc:
             raise exc
 
-    log = botmodel.MessageLog.from_message(message)
-    await log.save_to_db()
-    return log
 
-
-async def edit_message_reply_markup(chat_id, message_id, reply_markup):
-    finished = False
-    start_time = time.time()
-    while not finished:
-        try:
-            await bot.editMessageReplyMarkup(
-                chat_id=chat_id,
-                message_id=message_id,
-                reply_markup=reply_markup
-            )
-        except telegram.error.TimedOut:
-            if time.time() - start_time > send_message_timeout:
+def retry_until_timeout(func):
+    @functools.wraps(func)
+    async def wrapped(*args, **kwargs):
+        finished = False
+        start_time = time.time()
+        while not finished:
+            try:
+                return await func(*args, **kwargs)
+            except telegram.error.TimedOut:
+                if time.time() - start_time > send_message_timeout:
+                    finished = True
+                    logger.debug(f'call {func.__name__} timed out after {time.time() - start_time}, stopping')
+                else:
+                    logger.debug(f'call {func.__name__} timed out after {time.time() - start_time}, retrying')
+            except telegram.error.BadRequest:
                 finished = True
-        except telegram.error.BadRequest:
-            finished = True
+                logger.debug(f'call {func.__name__} failed due to bad request')
+    return wrapped
+
+
+@retry_until_timeout
+async def edit_message_reply_markup(chat_id, message_id, reply_markup):
+    await bot.editMessageReplyMarkup(
+        chat_id=chat_id,
+        message_id=message_id,
+        reply_markup=reply_markup
+    )
 
 
 async def edit_message(chat_id, message_id, **options):
-    finished = False
-    start_time = time.time()
-    while not finished:
-        try:
-            message = await bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=message_id,
-                parse_mode="HTML",
-                **options
-            )
-        except telegram.error.TimedOut:
-            if time.time() - start_time > send_message_timeout:
-                finished = True
-        except telegram.error.BadRequest:
-            finished = True
+    await bot.edit_message_text(
+        chat_id=chat_id,
+        message_id=message_id,
+        parse_mode="HTML",
+        **options
+    )
 
-
+@retry_until_timeout
 async def delete_message(chat_id, message_id):
-    finished = False
-    start_time = time.time()
-    while not finished:
-        try:
-            message = await bot.delete_message(
-                chat_id=chat_id,
-                message_id=message_id
-            )
-        except telegram.error.TimedOut:
-            if time.time() - start_time > send_message_timeout:
-                finished = True
-        except telegram.error.BadRequest:
-            finished = True
+    await bot.delete_message(
+        chat_id=chat_id,
+        message_id=message_id
+    )
+
+@retry_until_timeout
+async def get_chat_administrators(chat_id):
+    return await bot.get_chat_administrators(
+        chat_id=chat_id
+    )
 
 
 async def send_plain_text_message(chat_id, text):
@@ -200,7 +240,7 @@ async def ban_chat_member(chat_id, user_id, until_date=None, revoke_messages=Tru
                 revoke_messages=revoke_messages
             )
             if success:
-                logger.info(f'user id{user_id} succesfully banned from chat id{chat_id}')
+                logger.info(f'user id{user_id} successfully banned from chat id{chat_id}')
             else:
                 logger.error(f'user id{user_id} couldn\'t be banned from chat id{chat_id}. All we know is:{success}')
             finished = True
@@ -220,26 +260,6 @@ async def answer_callback_query(callback_query_id, text, show_alert):
         show_alert
     )
 
-
-@update_processor_func
-async def verify_new_chat_members(update: Update):
-    if (not update.chat_member
-            or update.chat_member.new_chat_member.status == telegram.ChatMember.LEFT
-            or update.chat_member.new_chat_member.status == telegram.ChatMember.BANNED
-            or update.chat_member.old_chat_member.status != telegram.ChatMember.LEFT):
-        return
-
-    is_channel = update.effective_chat.id == settings.club_channel_id
-    is_chat = update.effective_chat.id == settings.club_chat_id
-
-    if not is_channel and not is_chat:
-        return
-
-    logger_chat_access.info(f'A new user {update.chat_member.from_user.first_name} id{update.chat_member.from_user.id} just joined '
-                f'our private {is_channel and 'channel' or 'chat'}')
-    await botmodel.verify_new_chat_member(update)
-
-
 @update_processor_func
 async def handle_callback(update: Update):
     if not update.callback_query:
@@ -248,8 +268,8 @@ async def handle_callback(update: Update):
     query = update.callback_query
     answer = None
     try:
-        block_id, data = query.data.split(" ")
-        answer = await botmodel.process_button_block_callback(block_id, data, update.effective_user)
+        data = query.data.split(" ")
+        answer = await botmodel.process_message_callback(query.message.id, update.effective_user, data)
     except exceptions.NotAuthorized:
         await bot.answerCallbackQuery(
             query.id,
@@ -337,31 +357,21 @@ async def active_response_processor_parser(update):
 # commands
 ###########
 
-@command_func("start")
-async def command_start(update: Update):
-    if update.message.chat.type != telegram.Chat.PRIVATE:
-        logger.info(f"Start command disabled for non-private chats")
+@command_func('pull_and_restart')
+async def pull_and_restart_command(update: Update):
+    if not service_commands_enabled:
         return
 
-    await botmodel.send_welcome(update.message.chat_id)
+    if update.effective_user.id == settings.admin_id:
+        await send_plain_text_message(update.effective_user.id, 'Pulling changes...')
+        await botmodel.pull_and_restart()
 
+@command_func('shutdown')
+async def pull_and_restart_command(update: Update):
+    if not service_commands_enabled:
+        return
 
-@command_func("test_feature")
-async def command_test_feature(update: Update):
-    await botmodel.test_feature_msg(update.message.chat_id)
-
-
-@command_func("showallforms")
-async def command_showallforms(update: Update):
-    await botmodel.show_all_forms(update.message.chat_id)
-
-
-@command_func("showallpendingforms")
-async def command_showallpendingforms(update: Update):
-    await botmodel.show_all_pending_forms(update.message.chat_id)
-
-
-# @command_func("test_club_form")
-# async def command_test_club_form(update: Update):
-#     await botmodel.test_club_form(update.message.chat_id)
-
+    if update.effective_user.id == settings.admin_id:
+        import os
+        import signal
+        os.kill(os.getpid(), signal.SIGINT)

@@ -1,9 +1,9 @@
 import enum
 
-import exceptions
-import botmodel
-import job_queue
-from settings import settings
+import frankiebotkit.exceptions as exceptions
+import frankiebotkit.botmodel as botmodel
+import frankiebotkit.job_queue as job_queue
+from frankiebotkit.settings import settings
 
 
 class BotUserRole(enum.StrEnum):

@@ -3,8 +3,9 @@ import logging
 import re
 from typing import Self
 
-import datetimeparser
-from datetimeparser import MonthExceededError
+import frankiebotkit.asyncdbio
+import frankiebotkit.datetimeparser as datetimeparser
+from frankiebotkit.datetimeparser import MonthExceededError
 
 components_by_string_name = {}
 
@@ -358,10 +359,20 @@ class Schedule:
         components = [components_by_string_name[name](int(number)) for name, number in matches]
         return Schedule(origin_dt, components)
 
+    def copy(self):
+        origin_dt = self.origin_datetime
+        component = self.root
+        components = []
+        while component:
+            components.append(component.__class__(component.number))
+            component = component.child
+        return Schedule(origin_dt, components)
+
+
     def to_string(self):
         return self.string_from_schedule(self)
 
-    def __init__(self, origin_datetime=None, components=None):
+    def __init__(self, origin_datetime:datetime.datetime|None=None, components=None):
         self.origin_datetime = origin_datetime
         if not components:
             return
@@ -536,6 +547,9 @@ months_day_count = {
 
 re_every = r'\bкажд\w{0,3}\W*'
 
+re_tomorrow = r'\bзавтра\W*'
+re_day_after_tomorrow = r'\bпослезавтра\W*'
+
 re_every_year = re_every + r'(?P<year>\b[1-9][0-9]*\b)?\W*((г\b)|(год\w?\b)|(лет\b))'
 re_year = r'(?P<in>\bв+\W*)?(?P<year>\b\d\d\d\d\b)\W*(?P<year_word>(г\b)|(год\w?\b))?'
 re_month_day = r'\b(?P<day>([1-9])|([0-2][0-9])|(3[0-1]))\W*(числ\w)?\W*' \
@@ -582,6 +596,24 @@ def parser(*excludes):
         return func
 
     return decorator
+
+
+@parser(EveryYear, Year, EveryMonth, Month, EveryWeek, Week, EveryDay, Day)
+def parse_days_after_tomorrow(source: str):
+    match = re.search(re_day_after_tomorrow, source)
+    if not match:
+        return
+
+    return match, Day(3)
+
+
+@parser(EveryYear, Year, EveryMonth, Month, EveryWeek, Week, EveryDay, Day)
+def parse_tomorrow(source: str):
+    match = re.search(re_tomorrow, source)
+    if not match:
+        return
+
+    return match, Day(2)
 
 
 @parser(EveryYear, Year)
@@ -847,6 +879,11 @@ def parse_second(source: str):
 def parse_schedule(source: str):
     source = source.lower()
 
+    parse_data = datetimeparser.find_timedelta_substring(source)
+    if parse_data:
+        dt = parse_data.result
+        return Schedule(datetime.datetime.now(), (Year(dt.year), Month(dt.month), Day(dt.day), Hour(dt.hour), Minute(dt.minute), Second(dt.second)))
+
     starting_with_match = re.search(re_starting_with, source)
     if starting_with_match:
         starting_with_string = source[starting_with_match.end():]
@@ -869,7 +906,7 @@ def parse_schedule(source: str):
                 if match:
                     source = source[:match.start()] + source[match.end():]
     if not components:
-        return None, source
+        return None
 
     new_schedule = Schedule(start_date_time, components)
     if isinstance(new_schedule.root, AnyYear):
@@ -878,7 +915,7 @@ def parse_schedule(source: str):
         year_component.add_child(new_schedule.root.child)
         new_schedule.root = year_component
 
-    return new_schedule, source
+    return new_schedule
 
 
 def schedule_from_datetime(source: datetime.datetime):
@@ -958,3 +995,11 @@ def empty_str_if_one(value):
         return ''
 
     return f'{value} '
+
+class ScheduleSetRelation(frankiebotkit.asyncdbio.SimpleSetRelation):
+
+    def save_func(self, value):
+        return Schedule.string_from_schedule(value) if isinstance(value, Schedule) else value
+
+    def load_func(self, value):
+        return Schedule.schedule_from_string(value)
