@@ -143,10 +143,10 @@ class MonthBase(ScheduleComponent):
         )
 
     def _start_of_next_unit(self, dt: datetime.datetime) -> datetime.datetime:
-        next_month = dt.year * 12 + self.number
+        next_month = dt.year * 12 + dt.month + 1
         return datetime.datetime(
             year=next_month // 12,
-            month=next_month % 12 + 1,
+            month=next_month % 12,
             day=1
         )
 
@@ -569,7 +569,7 @@ re_every_weekday = r'((\bкажд\w{0,3}\b)|(\bпо\b))(в?о?\W*\b(?P<weekd>п�
                    r'|чт|пт|сб|вс)\b)'
 re_day_of_month = r'\b((?P<day_of_month>([1-9])|([0-2][0-9])|(3[0-1]))\W*(числ\w))'
 re_every_day = re_every + r'((?P<day_number>[1-9][0-9]*)?\W*(день\b|дн\w?\w?))'
-re_day = r'((?P<day_number>>[1-9][0-9]*)\W*(день\b|дн\w?\w?))'
+re_day = r'((?P<day_number>[1-9][0-9]*)\W*(день\b|дн\w?\w?))'
 
 re_every_hour = re_every + r'\b(?P<hour>[1-9][0-9]*)?\W*((час(а|(ов))?)|ч)\b'
 re_hour = r'\bв?\W*(?P<hour>([1-9])|(1[0-9])|(2[0-3]))?\W*(час(а|(ов))?)|ч\W*' \

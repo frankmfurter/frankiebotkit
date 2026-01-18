@@ -1,44 +1,26 @@
-import asyncio
-import json
-import logging.config
-import os
+from telegram.ext import Application, TypeHandler
+from telegram import Update
+from telegram.ext import ContextTypes
 
-import dotenv
+def build_ptb_app(token: str, controller) -> Application:
+    async def post_init(app: Application) -> None:
+        await controller.start_jobs()
 
-import frankiebotkit.botmodel as botmodel
-import frankiebotkit.controller as controller
+    async def post_shutdown(app: Application) -> None:
+        await controller.stop_jobs()
 
-log_config_filename = 'logConfig.json'
+    ptb_app = (
+        Application.builder()
+        .token(token)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
+    )
 
-with (open(log_config_filename) as config_file):
-    log_config = json.load(config_file)
-    logging.config.dictConfig(log_config)
-    logger = logging.getLogger('root')
-    logger.info(f'Loaded config {log_config_filename}')
+    async def forward(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        await controller.handle_update(update, context)
 
+    # TypeHandler catches all updates of a given type (Update)
+    ptb_app.add_handler(TypeHandler(Update, forward))
 
-async def main(init_func, start_func):
-    dotenv.load_dotenv()
-    is_cloud_hosted = "CLOUD_HOSTED" in os.environ and os.environ["CLOUD_HOSTED"]
-    is_prod = "PROD" in os.environ and os.environ["PROD"]
-    if is_cloud_hosted:
-        auth_token = os.environ["BOT_TOKEN"]
-        logger.info(f'Running in cloud. Token retrieved from environment.')
-    else:
-        with open('token.cfg', 'r') as config:
-            auth_token = config.readline()
-            logger.info(f'Running on local machine. Token retrieved from cfg.')
-    if is_prod:
-        config_name = 'settings_prod.json'
-        logger.info(f'Running with PROD SETTINGS!')
-    else:
-        config_name = 'settings.json'
-        logger.info(f'Running with dev settings.')
-    botmodel.load_config(config_name)
-    await botmodel.init(init_func)
-    controller.init(auth_token)
-    await botmodel.start(start_func)
-
-
-if __name__ == '__main__':
-    asyncio.run(main(), debug=True)
+    return ptb_app

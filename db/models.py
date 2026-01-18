@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+import datetime as dt
+from typing import Any, Dict, Optional
+
+from sqlalchemy import BigInteger, Boolean, DateTime, Integer, JSON, String, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class TimestampedMixin:
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=dt.datetime.utcnow
+    )
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=dt.datetime.utcnow, onupdate=dt.datetime.utcnow
+    )
+
+
+class ChatFlowState(Base, TimestampedMixin):
+    __tablename__ = "chat_flows"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(index=True)
+    flow_type: Mapped[str] = mapped_column(String(length=200), index=True)
+    state: Mapped[str] = mapped_column(String(length=200))
+    context: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    active_menu_message_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+
+class CardFlowState(Base, TimestampedMixin):
+    __tablename__ = "card_flows"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(index=True)
+    message_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    flow_type: Mapped[str] = mapped_column(String(length=200), index=True)
+    state: Mapped[str] = mapped_column(String(length=200))
+    context: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class ScheduledJob(Base, TimestampedMixin):
+    __tablename__ = "scheduled_jobs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    handler: Mapped[str] = mapped_column(String(length=120), index=True)
+    schedule: Mapped[str] = mapped_column(String(length=200))
+    run_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True))
+    timezone: Mapped[str] = mapped_column(String(length=64), default="UTC")
+    payload: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class BotUser(Base, TimestampedMixin):
+    __tablename__ = "bot_users"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    first_name: Mapped[str] = mapped_column(String(length=255))
+    last_name: Mapped[Optional[str]] = mapped_column(String(length=255), nullable=True)
+    username: Mapped[Optional[str]] = mapped_column(String(length=255), nullable=True, index=True)
+    language_code: Mapped[Optional[str]] = mapped_column(String(length=16), nullable=True)
+    is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
