@@ -1,14 +1,18 @@
 from __future__ import annotations
 
-from db.repos import BotUserRepository, FlowRepository, JobRepository
+from . import repos as _repos
+from .registry import repo_registry
 
 
 class UnitOfWork:
     def __init__(self, session) -> None:
         self.session = session
-        self.flows = FlowRepository(session)
-        self.users = BotUserRepository(session)
-        self.jobs = JobRepository(session)
+        for repo_name, repo_cls in repo_registry.items():
+            try:
+                instance = repo_cls(session)
+            except TypeError:
+                instance = repo_cls()
+            setattr(self, repo_name, instance)
 
     async def commit(self) -> None:
         await self.session.commit()

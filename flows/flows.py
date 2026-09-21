@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, ClassVar, Generic, TypeVar
 
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
+from telegram.error import BadRequest
 
-from flows.registry import FlowRegistry
-from tg.view import MessageView
+from .registry import FlowRegistry
+from .. import Scope
+from ..tg.view import MessageView
 
 if TYPE_CHECKING:
     from telegram import Message
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -43,6 +48,14 @@ class BaseFlow(Generic[C]):
     flow_type: ClassVar[str]
     context_model: ClassVar[type[C]]
 
+    scope: Scope
+    context: type[C]
+    state: str
+    flow_id: int
+    chat_id: int
+    menu_message_id: int
+    result: FlowResult
+
     def __init__(
         self,
         *,
@@ -60,6 +73,13 @@ class BaseFlow(Generic[C]):
         self.context: C = _parse_context(self.context_model, context)
         self.menu_message_id = menu_message_id
         self.result = FlowResult()
+        logger.debug(
+            "Initialized %s flow (flow_id=%s, chat_id=%s, state=%s)",
+            getattr(self, "flow_kind", "flow"),
+            flow_id,
+            chat_id,
+            state,
+        )
 
     @classmethod
     def full_flow_type(cls) -> str:
@@ -69,7 +89,8 @@ class BaseFlow(Generic[C]):
         return cls.flow_type
 
     def export_context(self) -> dict[str, Any]:
-        return self.context.model_dump()
+        # Use JSON mode so datetimes and other types are serialized safely for JSON columns.
+        return self.context.model_dump(mode="json")
 
 
 class ChatFlow(BaseFlow[C]):
@@ -91,7 +112,30 @@ class ChatFlow(BaseFlow[C]):
 
     async def clear(self) -> None:
         self.result.cleared = True
+        logger.info("Clearing chat flow (flow_id=%s, chat_id=%s)", self.id, self.chat_id)
         await self.scope.flows.clear_chat_flow(self.id)
+
+    async def teardown(self) -> None:
+        if self.menu_message_id is None:
+            return
+        logger.debug(
+            "Tearing down chat flow menu (flow_id=%s, chat_id=%s, message_id=%s)",
+            self.id,
+            self.chat_id,
+            self.menu_message_id,
+        )
+        try:
+            await self.scope.tg.delete_message(self.chat_id, self.menu_message_id)
+        except BadRequest:
+            try:
+                await self.scope.tg.edit_message(self.chat_id, self.menu_message_id, MessageView(buttons=[]))
+            except BadRequest:
+                pass
+        self.menu_message_id = None
+
+    async def replace_menu(self) -> None:
+        await self.teardown()
+        self.menu_message_id = None
 
     async def replace(
         self,
@@ -100,6 +144,12 @@ class ChatFlow(BaseFlow[C]):
         initial_state: str = "start",
         context: dict | None = None,
     ) -> int:
+        logger.info(
+            "Replacing chat flow (flow_id=%s, chat_id=%s, new_type=%s)",
+            self.id,
+            self.chat_id,
+            new_flow_type.full_flow_type(),
+        )
         new_session = await self.scope.flows.replace_chat_flow(
             chat_id=self.chat_id,
             flow_type=new_flow_type,
@@ -141,6 +191,7 @@ class CardFlow(BaseFlow[C]):
 
     async def destroy(self) -> None:
         self.result.cleared = True
+        logger.info("Destroying card flow (flow_id=%s, chat_id=%s)", self.id, self.chat_id)
         await self.scope.flows.destroy_card(self.id)
 
     async def replace(
@@ -150,6 +201,12 @@ class CardFlow(BaseFlow[C]):
         initial_state: str = "start",
         context: dict | None = None,
     ) -> int:
+        logger.info(
+            "Replacing card flow (flow_id=%s, chat_id=%s, new_type=%s)",
+            self.id,
+            self.chat_id,
+            new_flow_type.full_flow_type(),
+        )
         new_session = await self.scope.flows.replace_card(
             card_id=self.id,
             flow_type=new_flow_type,

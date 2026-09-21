@@ -2,6 +2,8 @@ import calendar
 import datetime
 import re
 
+from .timezone import local_time, now_local, today_local
+
 days_of_week_lookup = {
     'понедельник': 0,
     'пн': 0,
@@ -80,6 +82,7 @@ months_phrase_list = [
 
 class MonthExceededError(Exception):
     def __init__(self, message, input_days, actual_days, start_pos=None, end_pos=None):
+        super().__init__(message)
         self.message = message
         self.input_days = input_days
         self.actual_days = actual_days
@@ -99,7 +102,7 @@ def add_months(source_datetime, months):
     year = source_datetime.year + month // 12
     month = month % 12 + 1
     day = min(source_datetime.day, calendar.monthrange(year, month)[1])
-    return datetime.datetime(year, month, day, source_datetime.hour, source_datetime.minute, source_datetime.second)
+    return source_datetime.replace(year=year, month=month, day=day)
 
 
 def find_timedelta_substring(source: str, start_pos=0, end_pos=None):
@@ -134,7 +137,7 @@ def find_timedelta_substring(source: str, start_pos=0, end_pos=None):
         if new_match[17]:
             minutes = int(new_match[17])
     parsed_delta = datetime.timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes)
-    new_datetime = add_months(datetime.datetime.now(), months) + parsed_delta
+    new_datetime = add_months(now_local(), months) + parsed_delta
     return ParseResult(new_datetime, new_match.start(), new_match.end())
 
 
@@ -151,7 +154,7 @@ def find_date_substring(source: str, start_pos=0, end_pos=None):
                           re.IGNORECASE)
     if not new_match:
         return
-    today = datetime.date.today()
+    today = today_local()
     year, month, day = today.year, today.month, today.day
     delta = datetime.timedelta(0)
     if new_match['tmrw']:
@@ -184,8 +187,8 @@ def find_date_substring(source: str, start_pos=0, end_pos=None):
                                      days_in_month, new_match.start(), new_match.end())
     parsed_date = datetime.date(year, month, day)
     parsed_date = parsed_date + delta
-    if parsed_date < datetime.date.today():
-        parsed_date.replace(year=datetime.date.today().year+1)
+    if parsed_date < today:
+        parsed_date = parsed_date.replace(year=today.year + 1)
     return ParseResult(parsed_date, new_match.start(), new_match.end())
 
 
@@ -238,7 +241,7 @@ def parse_date_time(source):
         source = source[:parse_date.start_pos] + source[parse_date.end_pos:]
         date = parse_date.result
     else:
-        date = datetime.date.today()
+        date = today_local()
     parse_time = find_time_substring(source)
     if parse_time:
         source = source[:parse_time.start_pos] + source[parse_time.end_pos:]
@@ -248,6 +251,6 @@ def parse_date_time(source):
     if not parse_date and not parse_time:
         return None, source
 
-    if time < datetime.datetime.now().time() and not parse_date:
+    if time < local_time() and not parse_date:
         date = date + datetime.timedelta(days=1)
     return datetime.datetime.combine(date, time), source

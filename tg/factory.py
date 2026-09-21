@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from telegram.ptb_gateway import PTBTelegramGateway
+import logging
+
+from .ptb_gateway import PTBTelegramGateway
+
+logger = logging.getLogger(__name__)
 
 
 def ptb_gateway_factory(bot):

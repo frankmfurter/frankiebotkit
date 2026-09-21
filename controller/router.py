@@ -1,13 +1,17 @@
 
 from __future__ import annotations
 
-from hooks import AppHooks
-from handlers.handlers import (
+import logging
+
+from ..hooks import AppHooks
+from ..handlers.handlers import (
     FlowCallbackHandler,
     FlowMessageHandler,
     CommandHandler,
     UnsupportedHandler,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class Router:
@@ -16,17 +20,21 @@ class Router:
 
     async def route(self, scope, update):
         if update.callback_query:
+            logger.debug("Routing callback query")
             return FlowCallbackHandler()
 
         if update.message and update.message.text and update.message.text.startswith("/"):
+            logger.debug("Routing command message")
             return CommandHandler()
 
-        if update.message and update.message.text:
+        if update.message:
             chat_id = update.message.chat_id
-
             if await scope.flows.has_active_chat_flow(chat_id=chat_id):
+                logger.debug("Routing to active chat flow (chat_id=%s)", chat_id)
                 return FlowMessageHandler()
+            if update.message.text:
+                logger.debug("Routing to default message handler (chat_id=%s)", chat_id)
+                return self._hooks.default_message_handler_factory()
 
-            return self._hooks.default_message_handler_factory()
-
+        logger.debug("Routing to unsupported handler")
         return UnsupportedHandler()

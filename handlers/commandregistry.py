@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import logging
 from typing import Protocol
 
+logger = logging.getLogger(__name__)
 
 class CommandHandlerProtocol(Protocol):
     async def handle_command(self, scope, update, args) -> None: ...
@@ -18,6 +20,7 @@ def command_handler(command: str):
                 f"Duplicate command handler for '{command}': {existing} vs {handler_cls}"
             )
         _command_registry[command] = handler_cls
+        logger.debug("Registered command handler '%s' -> %s", command, handler_cls)
         return handler_cls
 
     return decorator

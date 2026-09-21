@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy import BigInteger, Boolean, DateTime, Integer, JSON, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from ..timezone import get_timezone_name
 
 class Base(DeclarativeBase):
     pass
@@ -24,7 +25,8 @@ class ChatFlowState(Base, TimestampedMixin):
     __tablename__ = "chat_flows"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    chat_id: Mapped[int] = mapped_column(index=True)
+    # Telegram chat IDs can exceed int32 (e.g. large negative supergroup IDs).
+    chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
     flow_type: Mapped[str] = mapped_column(String(length=200), index=True)
     state: Mapped[str] = mapped_column(String(length=200))
     context: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
@@ -35,7 +37,8 @@ class CardFlowState(Base, TimestampedMixin):
     __tablename__ = "card_flows"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    chat_id: Mapped[int] = mapped_column(index=True)
+    # Telegram chat IDs can exceed int32 (e.g. large negative supergroup IDs).
+    chat_id: Mapped[int] = mapped_column(BigInteger, index=True)
     message_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     flow_type: Mapped[str] = mapped_column(String(length=200), index=True)
     state: Mapped[str] = mapped_column(String(length=200))
@@ -45,12 +48,15 @@ class CardFlowState(Base, TimestampedMixin):
 class ScheduledJob(Base, TimestampedMixin):
     __tablename__ = "scheduled_jobs"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     handler: Mapped[str] = mapped_column(String(length=120), index=True)
     schedule: Mapped[str] = mapped_column(String(length=200))
     run_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True))
-    timezone: Mapped[str] = mapped_column(String(length=64), default="UTC")
+    timezone: Mapped[str] = mapped_column(String(length=64), default=get_timezone_name)
     payload: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    failure_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    failed_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class BotUser(Base, TimestampedMixin):
@@ -62,3 +68,10 @@ class BotUser(Base, TimestampedMixin):
     username: Mapped[Optional[str]] = mapped_column(String(length=255), nullable=True, index=True)
     language_code: Mapped[Optional[str]] = mapped_column(String(length=16), nullable=True)
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class BotUserAlias(Base, TimestampedMixin):
+    __tablename__ = "bot_user_aliases"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(length=255), nullable=False)

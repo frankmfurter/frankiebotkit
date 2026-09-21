@@ -65,6 +65,9 @@ class MessageView:
             payload["disable_web_page_preview"] = self.disable_web_page_preview
         if self.reply_markup is not None:
             payload["reply_markup"] = self.reply_markup
-        elif self.buttons:
-            payload["reply_markup"] = build_inline_keyboard(self.buttons, flow_kind, flow_id)
+        elif self.buttons is not None:
+            if self.buttons:
+                payload["reply_markup"] = build_inline_keyboard(self.buttons, flow_kind, flow_id)
+            else:
+                payload["reply_markup"] = None
         return payload

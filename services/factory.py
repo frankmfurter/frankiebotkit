@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from services.registry import service_registry
+import logging
+
+from .registry import service_registry
+
+logger = logging.getLogger(__name__)
 
 
 class Services:

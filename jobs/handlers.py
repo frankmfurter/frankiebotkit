@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import logging
 from typing import Any, ClassVar, Generic, TYPE_CHECKING, TypeVar
 
 from pydantic import BaseModel
 
-from jobs.registry import JobRegistry
-from schedule import Schedule
+from .registry import JobRegistry
+from ..schedule import Schedule
 
 if TYPE_CHECKING:
-    from db.models import ScheduledJob
+    from ..db.models import ScheduledJob
 
+logger = logging.getLogger(__name__)
 
 PayloadT = TypeVar("PayloadT", bound=BaseModel)
 
@@ -89,7 +91,9 @@ class JobHandlerFactory:
     def build(self, scope, record: "ScheduledJob") -> JobHandler:
         handler_cls = JobRegistry.get(record.handler)
         if handler_cls is None:
+            logger.error("Unknown job handler '%s'", record.handler)
             raise RuntimeError(f"Unknown job handler '{record.handler}'")
+        logger.debug("Building job handler '%s' (job_id=%s)", record.handler, record.id)
         return handler_cls(
             scope=scope,
             job_id=record.id,

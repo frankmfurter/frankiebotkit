@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 class ServiceRegistry:
     def __init__(self) -> None:
@@ -10,6 +14,7 @@ class ServiceRegistry:
         if existing and existing is not service_cls:
             raise RuntimeError(f"Duplicate service '{name}': {existing} vs {service_cls}")
         self._registry[name] = service_cls
+        logger.debug("Registered service '%s' -> %s", name, service_cls)
 
     def get(self, name: str) -> type | None:
         return self._registry.get(name)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from controller.protocols import HandlerFactoryProtocol, HandlerProtocol
-from handlers.handlers import (
+from ..controller.protocols import HandlerFactoryProtocol, HandlerProtocol
+from .handlers import (
     FlowCallbackHandler,
     FlowMessageHandler,
     CommandHandler,

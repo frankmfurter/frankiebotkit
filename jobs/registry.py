@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from jobs.handlers import JobHandler
+    from .handlers import JobHandler
 
+logger = logging.getLogger(__name__)
 
 class JobRegistry:
     _by_type: dict[str, type["JobHandler[Any]"]] = {}
@@ -18,6 +20,7 @@ class JobRegistry:
                 f"vs {handler_cls.__module__}.{handler_cls.__name__}"
             )
         cls._by_type[job_type] = handler_cls
+        logger.debug("Registered job handler '%s' -> %s", job_type, handler_cls)
 
     @classmethod
     def get(cls, job_type: str) -> type[JobHandler] | None:

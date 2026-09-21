@@ -3,10 +3,9 @@ import logging
 import re
 from typing import Self
 
-import frankiebotkit.asyncdbio
-import frankiebotkit.datetimeparser as datetimeparser
-from frankiebotkit.datetimeparser import MonthExceededError
-
+from . import datetimeparser
+from .datetimeparser import MonthExceededError
+from .timezone import now_local
 components_by_string_name = {}
 
 
@@ -143,10 +142,15 @@ class MonthBase(ScheduleComponent):
         )
 
     def _start_of_next_unit(self, dt: datetime.datetime) -> datetime.datetime:
-        next_month = dt.year * 12 + dt.month + 1
+        if dt.month == 12:
+            return datetime.datetime(
+                year=dt.year + 1,
+                month=1,
+                day=1
+            )
         return datetime.datetime(
-            year=next_month // 12,
-            month=next_month % 12,
+            year=dt.year,
+            month=dt.month + 1,
             day=1
         )
 
@@ -344,8 +348,13 @@ class Schedule:
 
     @staticmethod
     def string_from_schedule(schedule):
-        component = schedule.root
-        iso_datetime = datetime.datetime.isoformat(schedule.origin_datetime)
+        origin_datetime = schedule.origin_datetime
+        if origin_datetime is None:
+            raise ValueError("Schedule is missing origin datetime.")
+        component = getattr(schedule, "root", None)
+        if component is None:
+            raise ValueError("Schedule has no components.")
+        iso_datetime = datetime.datetime.isoformat(origin_datetime)
         strings = []
         while component:
             strings.append(component.get_string())
@@ -354,9 +363,20 @@ class Schedule:
 
     @staticmethod
     def schedule_from_string(source_string: str):
-        origin_dt = datetime.datetime.fromisoformat(re.match(r'([\w:.-]+)#', source_string)[1])
+        source_string = source_string.strip()
+        match = re.match(r'([^#]+)#', source_string)
+        if not match:
+            raise ValueError("Invalid schedule string: missing origin datetime.")
+        origin_dt = datetime.datetime.fromisoformat(match.group(1))
         matches = re.findall(r'(\w+)=(\d+)', source_string)
-        components = [components_by_string_name[name](int(number)) for name, number in matches]
+        if not matches:
+            raise ValueError("Invalid schedule string: missing components.")
+        components = []
+        for name, number in matches:
+            component_cls = components_by_string_name.get(name)
+            if component_cls is None:
+                raise ValueError(f"Unknown schedule component '{name}'.")
+            components.append(component_cls(int(number)))
         return Schedule(origin_dt, components)
 
     def copy(self):
@@ -373,7 +393,8 @@ class Schedule:
         return self.string_from_schedule(self)
 
     def __init__(self, origin_datetime:datetime.datetime|None=None, components=None):
-        self.origin_datetime = origin_datetime
+        self.origin_datetime = origin_datetime or now_local()
+        self.root = None
         if not components:
             return
         self.root = components[0]
@@ -383,7 +404,7 @@ class Schedule:
             last_component = component
 
     def get_next_datetime(self, current_datetime: datetime.datetime) -> datetime.datetime | None:
-        if not current_datetime:
+        if not current_datetime or self.root is None:
             return None
         return self.root.get_next_datetime(self.origin_datetime, current_datetime)
 
@@ -882,15 +903,17 @@ def parse_schedule(source: str):
     parse_data = datetimeparser.find_timedelta_substring(source)
     if parse_data:
         dt = parse_data.result
-        return Schedule(datetime.datetime.now(), (Year(dt.year), Month(dt.month), Day(dt.day), Hour(dt.hour), Minute(dt.minute), Second(dt.second)))
+        return Schedule(now_local(), (Year(dt.year), Month(dt.month), Day(dt.day), Hour(dt.hour), Minute(dt.minute), Second(dt.second)))
 
     starting_with_match = re.search(re_starting_with, source)
     if starting_with_match:
         starting_with_string = source[starting_with_match.end():]
         start_date_time, remaining_string = datetimeparser.parse_date_time(starting_with_string)
+        if start_date_time is None:
+            start_date_time = now_local()
         source = source[:starting_with_match.start()] + remaining_string
     else:
-        start_date_time = datetime.datetime.now()
+        start_date_time = now_local()
 
     components = []
     used_components = set()
@@ -907,6 +930,18 @@ def parse_schedule(source: str):
                     source = source[:match.start()] + source[match.end():]
     if not components:
         return None
+
+    has_time_of_day = any(isinstance(component, (Hour, Minute, Second)) for component in components)
+    has_time_interval = any(isinstance(component, (EveryHour, EveryMinute, EverySecond)) for component in components)
+    has_date_component = any(
+        isinstance(
+            component,
+            (EveryDay, Day, EveryWeek, Week, EveryMonth, Month, EveryYear, Year, AnyYear),
+        )
+        for component in components
+    )
+    if has_time_of_day and not has_time_interval and not has_date_component:
+        components.insert(0, EveryDay(1))
 
     new_schedule = Schedule(start_date_time, components)
     if isinstance(new_schedule.root, AnyYear):
@@ -927,7 +962,7 @@ def schedule_from_datetime(source: datetime.datetime):
         Minute(source.minute),
         Second(source.second)
     ]
-    return Schedule(datetime.datetime.now(), components)
+    return Schedule(now_local(), components)
 
 
 month_names_list = [
@@ -995,11 +1030,3 @@ def empty_str_if_one(value):
         return ''
 
     return f'{value} '
-
-class ScheduleSetRelation(frankiebotkit.asyncdbio.SimpleSetRelation):
-
-    def save_func(self, value):
-        return Schedule.string_from_schedule(value) if isinstance(value, Schedule) else value
-
-    def load_func(self, value):
-        return Schedule.schedule_from_string(value)

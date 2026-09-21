@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Protocol, TYPE_CHECKING
 
-from hooks import AppHooks
+from ..hooks import AppHooks
 
 if TYPE_CHECKING:
-    from controller.protocols import FlowManagerProtocol, TelegramGatewayProtocol
-    from db.uow import UnitOfWork
-    from services.factory import Services
+    from .protocols import FlowManagerProtocol, TelegramGatewayProtocol
+    from ..db.uow import UnitOfWork
+    from ..services.factory import Services
+
+logger = logging.getLogger(__name__)
 
 
 class Session(Protocol): ...

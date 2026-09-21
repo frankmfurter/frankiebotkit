@@ -1,5 +1,8 @@
 from __future__ import annotations
-from typing import Any, ClassVar, Type
+import logging
+from typing import Any
+
+logger = logging.getLogger(__name__)
 
 class FlowRegistry:
     _by_chat_type: dict[str, type["ChatFlow[Any]"]] = {}
@@ -14,6 +17,7 @@ class FlowRegistry:
                 f"vs {flow_cls.__module__}.{flow_cls.__name__}"
             )
         cls._by_card_type[flow_type] = flow_cls
+        logger.debug("Registered card flow '%s' -> %s", flow_type, flow_cls)
 
     @classmethod
     def register_chat_flow(cls, flow_type: str, flow_cls: type["ChatFlow[Any]"]) -> None:
@@ -24,6 +28,7 @@ class FlowRegistry:
                 f"vs {flow_cls.__module__}.{flow_cls.__name__}"
             )
         cls._by_chat_type[flow_type] = flow_cls
+        logger.debug("Registered chat flow '%s' -> %s", flow_type, flow_cls)
 
     @classmethod
     def get_chat_flow(cls, flow_type: str) -> type["ChatFlow[Any]"] | None:

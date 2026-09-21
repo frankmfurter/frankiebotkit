@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Callable
 
-from controller.protocols import FlowManagerProtocol, HandlerProtocol, TelegramGatewayProtocol
-from db.uow import UnitOfWork
-from flows.manager import FlowManager
-from handlers.handlers import NoopDefaultMessageHandler
-from services.factory import Services
-from tg.factory import ptb_gateway_factory
+from .controller.protocols import FlowManagerProtocol, HandlerProtocol, TelegramGatewayProtocol
+from .db.uow import UnitOfWork
+from .handlers.handlers import NoopDefaultMessageHandler
+from .services.factory import Services
+from .tg.factory import ptb_gateway_factory
+
+logger = logging.getLogger(__name__)
 
 ServicesFactory = Callable[[UnitOfWork], object]
 TelegramGatewayFactory = Callable[..., TelegramGatewayProtocol]
@@ -21,7 +23,8 @@ def default_services_factory(uow: UnitOfWork) -> Services:
     return Services(uow)
 
 
-def default_flow_ops_factory(uow: UnitOfWork, tg: TelegramGatewayProtocol) -> FlowManager:
+def default_flow_ops_factory(uow: UnitOfWork, tg: TelegramGatewayProtocol) -> "FlowManager":
+    from frankiebotkit.flows.manager import FlowManager
     return FlowManager(uow=uow, tg=tg)
 
 
@@ -40,7 +43,9 @@ class AppHooks:
 
     def __post_init__(self) -> None:
         if self.telegram_gateway_factory is not None:
+            logger.debug("Using custom telegram gateway factory")
             return
         if self.bot is None:
             raise ValueError("AppHooks requires bot when telegram_gateway_factory is not provided")
+        logger.debug("Using PTB telegram gateway factory")
         object.__setattr__(self, "telegram_gateway_factory", ptb_gateway_factory(self.bot))
