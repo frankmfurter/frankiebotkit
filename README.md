@@ -44,3 +44,14 @@ With the test dependencies installed, run the following command at the repositor
 ```sh
 python -m unittest discover -s tests -q
 ```
+
+## Project history
+
+FrankieBotKit began as a personal Telegram bot experiment in July 2022.
+The early commits trace its evolution from simple user registration and
+text reminders to persistent flows and scheduled jobs.
+
+The Git history contains selected development milestones reconstructed from
+the original private repository. Private configuration, credentials and
+application-specific code have been omitted. Commit dates follow the original
+milestones, and the reconstructed commits have new identities.
