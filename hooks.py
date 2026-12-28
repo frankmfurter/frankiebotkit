@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 from .controller.protocols import FlowManagerProtocol, HandlerProtocol, TelegramGatewayProtocol
 from .db.uow import UnitOfWork
 from .handlers.handlers import NoopDefaultMessageHandler
 from .services.factory import Services
-from .tg.factory import ptb_gateway_factory
+from .tg.factory import is_default_ptb_gateway_factory, ptb_gateway_factory
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ def default_services_factory(uow: UnitOfWork) -> Services:
 
 
 def default_flow_ops_factory(uow: UnitOfWork, tg: TelegramGatewayProtocol) -> "FlowManager":
-    from frankiebotkit.flows.manager import FlowManager
+    from .flows.manager import FlowManager
     return FlowManager(uow=uow, tg=tg)
 
 
@@ -40,9 +40,15 @@ class AppHooks:
     uow_factory: UowFactory = default_uow_factory
     default_message_handler_factory: DefaultMessageHandlerFactory = lambda: NoopDefaultMessageHandler()
     bot: object | None = None
+    uses_default_telegram_gateway: bool = field(init=False)
 
     def __post_init__(self) -> None:
-        if self.telegram_gateway_factory is not None:
+        # dataclasses.replace passes init fields from the original instance.
+        # Rebuild a generated factory so it closes over the replacement bot.
+        default_gateway = (self.telegram_gateway_factory is None
+                           or is_default_ptb_gateway_factory(self.telegram_gateway_factory))
+        object.__setattr__(self, "uses_default_telegram_gateway", default_gateway)
+        if not default_gateway:
             logger.debug("Using custom telegram gateway factory")
             return
         if self.bot is None:

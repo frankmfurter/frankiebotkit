@@ -3,6 +3,9 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from telegram.error import BadRequest, NetworkError
+
+from ..constructors import construct_registered
 from ..controller.protocols import HandlerProtocol
 from .commandregistry import get_command_handler
 from ..tg.view import MessageView
@@ -13,27 +16,42 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def parse_callback_data(callback_data: str) -> tuple[str, int, str, list[str]]:
+def _parse_callback(callback_data: str | None) -> tuple[str, int, str, list[str], str | None]:
+    if not isinstance(callback_data, str):
+        raise ValueError("Missing callback data")
     parts = callback_data.split("|")
     if len(parts) < 3:
         logger.warning("Invalid callback data format")
         raise ValueError("Invalid callback data format")
     flow_kind = parts[0]
+    if flow_kind not in ("card", "chat"):
+        raise ValueError("Invalid callback flow kind")
+    identity = parts[1].split("~")
+    if len(identity) > 2 or (len(identity) == 2 and (
+        len(identity[1]) != 8 or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for c in identity[1])
+    )):
+        raise ValueError("Invalid callback render identity")
     try:
-        flow_id = int(parts[1])
+        flow_id = int(identity[0])
     except ValueError as exc:
         logger.warning("Invalid callback flow id")
         raise ValueError("Invalid callback flow id") from exc
     callback = parts[2]
     args = parts[3:]
-    return flow_kind, flow_id, callback, args
+    return flow_kind, flow_id, callback, args, identity[1] if len(identity) == 2 else None
+
+
+def parse_callback_data(callback_data: str | None) -> tuple[str, int, str, list[str]]:
+    # Keep the public parser's original return shape for existing callers.
+    kind, flow_id, callback, args, _ = _parse_callback(callback_data)
+    return kind, flow_id, callback, args
 
 
 async def _render_flow(scope, flow, view: MessageView | None) -> None:
     if view is None:
         logger.debug("Skipping flow render (flow_id=%s, flow_kind=%s)", flow.id, flow.flow_kind)
         return
-    payload = view.to_payload(flow.flow_kind, flow.id)
+    payload = flow.render_payload(view)
     if flow.menu_message_id is None:
         logger.debug("Sending flow menu (flow_id=%s, chat_id=%s)", flow.id, flow.chat_id)
         message_id = await scope.tg.send_message(chat_id=flow.chat_id, content=payload)
@@ -50,28 +68,65 @@ async def _render_flow(scope, flow, view: MessageView | None) -> None:
             content=payload,
         )
 
-    if message_id != flow.menu_message_id:
-        flow.menu_message_id = message_id
-        logger.info(
-            "Flow menu message updated (flow_id=%s, flow_kind=%s, message_id=%s)",
-            flow.id,
-            flow.flow_kind,
-            message_id,
-        )
-        if flow.flow_kind == "card":
-            await scope.flows.save_card_flow(flow)
+    flow.menu_message_id = message_id
+
+
+async def _finish_flow(scope, flow, flow_kind: str) -> None:
+    if flow.result.finished:
+        return
+    if not flow.result.skip_render:
+        view = await flow.get_menu()
+        if flow.result.finished:
+            return
+        if view is None:
+            await flow._remove_menu()
+            flow.render_id = None
         else:
-            await scope.flows.save_chat_flow(flow)
+            await _render_flow(scope, flow, view)
+
+    # Menu generation can change state or context even when Telegram edits
+    # the existing message in place.
+    if flow_kind == "card":
+        await scope.flows.save_card_flow(flow)
+    else:
+        await scope.flows.save_chat_flow(flow)
 
 
 class FlowCallbackHandler(HandlerProtocol):
+    async def _answer(self, scope, callback_id: str, **options) -> None:
+        try:
+            await scope.tg.answer_callback(callback_id, **options)
+        except BadRequest as exc:
+            # An expired acknowledgement cannot undo work already performed
+            # by the handler (e.g. deleting a Telegram message).
+            if not str(exc).casefold().startswith("query is too old"):
+                raise
+            logger.info("Callback expired before it could be answered")
+        except NetworkError:
+            # A failed acknowledgement must not roll back completed business work.
+            logger.warning("Callback acknowledgement failed due to a network error")
+
+    async def _answer_inactive(self, scope, callback_id: str) -> None:
+        await self._answer(
+            scope, callback_id,
+            text="This menu is no longer active. Send /start.",
+            show_alert=True,
+        )
+
     async def handle(self, scope, update: "Update") -> None:
         cq = update.callback_query
         callback_id = cq.id
-        callback_data = cq.data
-        chat_id = getattr(getattr(cq, "message", None), "chat_id", None)
+        chat_id = getattr(cq.message, "chat_id", None)
+        message_id = getattr(cq.message, "message_id", None)
+        if chat_id is None or message_id is None:
+            await self._answer_inactive(scope, callback_id)
+            return
 
-        flow_kind, flow_id, callback, args = parse_callback_data(callback_data)
+        try:
+            flow_kind, flow_id, callback, args, render_id = _parse_callback(cq.data)
+        except ValueError:
+            await self._answer_inactive(scope, callback_id)
+            return
         logger.info(
             "Handling callback (chat_id=%s, flow_kind=%s, flow_id=%s, callback=%s)",
             chat_id,
@@ -85,18 +140,15 @@ class FlowCallbackHandler(HandlerProtocol):
         else:
             flow = await scope.flows.load_chat_flow_by_id(flow_id)
 
-        if flow is None:
+        if (flow is None or flow.chat_id != chat_id or flow.menu_message_id != message_id
+                or getattr(flow, "render_id", None) != render_id):
             logger.info(
-                "Callback flow not found (chat_id=%s, flow_kind=%s, flow_id=%s)",
+                "Inactive callback menu (chat_id=%s, flow_kind=%s, flow_id=%s)",
                 chat_id,
                 flow_kind,
                 flow_id,
             )
-            await scope.tg.answer_callback(
-                callback_id,
-                text="This menu is no longer active. Send /start.",
-                show_alert=True,
-            )
+            await self._answer_inactive(scope, callback_id)
             return
 
         flow.callback_user = cq.from_user
@@ -105,24 +157,11 @@ class FlowCallbackHandler(HandlerProtocol):
 
         ans = flow.result.callback_answer
         if ans is None:
-            await scope.tg.answer_callback(callback_id)
+            await self._answer(scope, callback_id)
         else:
-            await scope.tg.answer_callback(callback_id, text=ans.text, show_alert=ans.show_alert)
+            await self._answer(scope, callback_id, text=ans.text, show_alert=ans.show_alert)
 
-        if flow.result.cleared or flow.result.replaced_by_flow_id is not None:
-            logger.debug("Flow completed via callback (flow_id=%s)", flow.id)
-            return
-
-        if flow_kind == "card":
-            await scope.flows.save_card_flow(flow)
-        else:
-            await scope.flows.save_chat_flow(flow)
-
-        if flow.result.skip_render:
-            logger.debug("Flow render skipped via callback (flow_id=%s)", flow.id)
-            return
-
-        await _render_flow(scope, flow, await flow.get_menu())
+        await _finish_flow(scope, flow, flow_kind)
 
 
 class FlowMessageHandler(HandlerProtocol):
@@ -138,27 +177,25 @@ class FlowMessageHandler(HandlerProtocol):
         logger.info("Handling flow message (chat_id=%s, flow_id=%s)", chat_id, flow.id)
         await flow.handle_message(msg)
 
-        if flow.result.cleared or flow.result.replaced_by_flow_id is not None:
-            logger.debug("Flow completed via message (flow_id=%s)", flow.id)
-            return
-
-        await scope.flows.save_chat_flow(flow)
-
-        if flow.result.skip_render:
-            logger.debug("Flow render skipped via message (flow_id=%s)", flow.id)
-            return
-
-        await _render_flow(scope, flow, await flow.get_menu())
+        await _finish_flow(scope, flow, "chat")
 
 
 class CommandHandler(HandlerProtocol):
     async def handle(self, scope, update: "Update") -> None:
         text = update.message.text or ""
-        parts = [part for part in text.lstrip("/").split(" ") if part]
+        parts = text.lstrip("/").split()
         if not parts:
             logger.debug("Empty command message")
             return
-        command = parts[0].split("@", 1)[0]
+        command, addressed, recipient = parts[0].partition("@")
+        if addressed:
+            try:
+                username = update.message.get_bot().username
+            except (AttributeError, RuntimeError):
+                logger.debug("Cannot determine bot username for addressed command")
+                return
+            if not username or recipient.casefold() != username.casefold():
+                return
         args = parts[1:]
         chat_id = update.message.chat_id
 
@@ -168,10 +205,7 @@ class CommandHandler(HandlerProtocol):
             return
 
         logger.info("Handling command '%s' (chat_id=%s)", command, chat_id)
-        try:
-            handler = handler_cls()
-        except TypeError:
-            handler = handler_cls(scope)
+        handler = construct_registered(handler_cls, (), (scope,))
         await handler.handle_command(scope, update, args)
 
 

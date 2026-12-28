@@ -1,11 +1,11 @@
 import datetime
 import logging
-import re
+from copy import copy, deepcopy
+from enum import Enum
 from typing import Self
 
-from . import datetimeparser
-from .datetimeparser import MonthExceededError
 from .timezone import now_local
+
 components_by_string_name = {}
 
 
@@ -21,6 +21,8 @@ def save_component(name_string):
 class ScheduleComponent:
     child: Self | None
     __match_args__ = ('number',)
+    # For equal-length units only the first candidate can be partially elapsed.
+    candidate_limit = 2
 
     def __init__(self, number: int = 0):
         self.number = number
@@ -29,7 +31,7 @@ class ScheduleComponent:
     def add_child(self, child):
         self.child = child
 
-    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime) -> datetime.datetime:
+    def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime) -> datetime.datetime | None:
         pass
 
     def get_string(self):
@@ -65,28 +67,30 @@ class ScheduleComponent:
             start_dt: datetime.datetime,
             end_dt: datetime.datetime | None = None
     ) -> datetime.datetime | None:
-        min_dt = self._start_of_cur_unit(start_dt)
         start_dt = max(working_dt, start_dt)
-        result = self._calculate_next(working_dt, start_dt)
-        if result < min_dt:
-            return None
-        if end_dt and result >= end_dt:
-            return None
-        if not self.child:
-            if result < start_dt:
-                return self.get_next_datetime(working_dt, self._start_of_next_unit(start_dt), end_dt)
-            else:
+        for _ in range(self.candidate_limit):
+            if start_dt == datetime.datetime.max or (end_dt is not None and start_dt >= end_dt):
+                return None
+            result = self._calculate_next(working_dt, start_dt)
+            if result is None or result < self._start_of_cur_unit(start_dt):
+                return None
+            if end_dt is not None and result >= end_dt:
+                return None
+            if self.child is None and result >= start_dt:
                 return result
-        max_dt = self._next_start_or_end(result, end_dt)
-        child_result = self.child.get_next_datetime(result, start_dt, max_dt)
-        if not child_result:
-            result = self._calculate_next(working_dt, max_dt)
-            max_dt = self._next_start_or_end(result, end_dt)
-            child_result = self.child.get_next_datetime(result, start_dt, max_dt)
-        return child_result
+            period_end = self._next_start_or_end(result, end_dt)
+            if self.child is not None:
+                child_result = self.child.get_next_datetime(result, start_dt, period_end)
+                if child_result is not None:
+                    return child_result
+            start_dt = period_end
+        return None
 
 
 class YearBase(ScheduleComponent):
+    # Gregorian dates repeat every 400 years. Include the partial first year.
+    candidate_limit = 401
+
     def _start_of_cur_unit(self, dt: datetime.datetime) -> datetime.datetime:
         return datetime.datetime(
             year=dt.year,
@@ -95,6 +99,8 @@ class YearBase(ScheduleComponent):
         )
 
     def _start_of_next_unit(self, dt: datetime.datetime) -> datetime.datetime:
+        if dt.year == datetime.MAXYEAR:
+            return datetime.datetime.max
         return datetime.datetime(
             year=dt.year + 1,
             month=1,
@@ -116,6 +122,8 @@ class Year(YearBase):
 class EveryYear(YearBase):
     def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
         next_year = self._calculate_next_unitless(origin.year, current.year, self.number)
+        if next_year > datetime.MAXYEAR:
+            return None
         return datetime.datetime(
             year=next_year,
             month=1,
@@ -143,6 +151,8 @@ class MonthBase(ScheduleComponent):
 
     def _start_of_next_unit(self, dt: datetime.datetime) -> datetime.datetime:
         if dt.month == 12:
+            if dt.year == datetime.MAXYEAR:
+                return datetime.datetime.max
             return datetime.datetime(
                 year=dt.year + 1,
                 month=1,
@@ -167,21 +177,18 @@ class Month(MonthBase):
 
 @save_component('every_month')
 class EveryMonth(MonthBase):
+    # A full Gregorian cycle of candidate months plus the partial first month.
+    candidate_limit = 400 * 12 + 1
+
     def _calculate_next(self, origin: datetime.datetime, current: datetime.datetime):
         origin_months = origin.year * 12 + origin.month
         current_months = current.year * 12 + current.month
         next_month = self._calculate_next_unitless(origin_months, current_months, self.number)
+        if next_month > datetime.MAXYEAR * 12 + 12:
+            return None
         return datetime.datetime(
             year=(next_month - 1) // 12,
             month=(next_month - 1) % 12 + 1,
-            day=1
-        )
-
-    def _start_of_next_unit(self, dt: datetime.datetime) -> datetime.datetime:
-        next_month = dt.year * 12 + dt.month
-        return datetime.datetime(
-            year=next_month // 12,
-            month=next_month % 12 + 1,
             day=1
         )
 
@@ -344,71 +351,279 @@ class EverySecond(SecondBase):
         )
 
 
+@save_component("weekdays")
+class Weekdays(DayBase):
+    """One or more ISO weekdays within a Week or EveryWeek component."""
+
+    def __init__(self, *days: int):
+        if not days or any(type(day) is not int or day not in range(1, 8) for day in days):
+            raise ValueError("Weekdays require ISO day numbers from 1 to 7")
+        self.days = tuple(sorted(set(days)))
+        super().__init__(sum(1 << (day - 1) for day in self.days))
+
+    @classmethod
+    def from_mask(cls, mask: int):
+        if not 1 <= mask <= 127:
+            raise ValueError("Invalid weekday mask")
+        return cls(*(day for day in range(1, 8) if mask & (1 << (day - 1))))
+
+    def _calculate_next(self, origin, current):
+        monday = self._start_of_cur_unit(origin) - datetime.timedelta(days=origin.weekday())
+        for day in self.days:
+            candidate = monday + datetime.timedelta(days=day - 1)
+            if candidate.date() >= current.date():
+                return candidate
+        return None
+
+    # A time on each selected weekday can be invalid or already past.
+    candidate_limit = 7
+
+
+class ScheduleKind(str, Enum):
+    ONCE = "once"
+    INTERVAL = "interval"
+    CALENDAR = "calendar"
+
+
+def localize_wall_time(local, tz, *, after=None):
+    """Resolve a repeated clock time to the first eligible instant, rolling gaps forward."""
+    utc = datetime.timezone.utc
+    candidate = local.replace(tzinfo=tz, fold=0).astimezone(utc)
+    if after is not None and candidate < after.astimezone(utc):
+        other = local.replace(tzinfo=tz, fold=1).astimezone(utc)
+        if other >= after.astimezone(utc):
+            candidate = other
+    return candidate.astimezone(tz)
+
+
 class Schedule:
+    """A single instant, a fixed elapsed interval, or a local calendar rule."""
+
+    def __init__(self, origin_datetime: datetime.datetime | None = None, components=None):
+        self.origin_datetime = origin_datetime or now_local()
+        self.every: datetime.timedelta | None = None
+        self.root = None
+        self.kind = ScheduleKind.CALENDAR
+        if components is None:
+            return
+        # Component instances may be reused across multiple rules. Link only
+        # our private copies so creating a schedule cannot change another.
+        components = [copy(component) for component in components]
+        if not components:
+            return
+        for component in components:
+            if isinstance(component, (EveryYear, EveryMonth, EveryWeek, EveryDay,
+                                      EveryHour, EveryMinute, EverySecond)) and component.number <= 0:
+                raise ValueError("Repetition steps must be positive")
+        self.root = components[0]
+        for parent, child in zip(components, components[1:]):
+            parent.add_child(child)
+        components[-1].child = None
+        # Old strings encode single dates as a chain of fixed components.
+        if all(isinstance(c, (Year, Month, Week, Day, Hour, Minute, Second)) for c in components):
+            self.kind = ScheduleKind.ONCE
+
+    @classmethod
+    def once(cls, when: datetime.datetime) -> Self:
+        if not isinstance(when, datetime.datetime):
+            raise TypeError("One-time schedules require a datetime")
+        schedule = cls(when)
+        schedule.kind = ScheduleKind.ONCE
+        return schedule
+
+    @classmethod
+    def interval(cls, every: datetime.timedelta, *, start: datetime.datetime) -> Self:
+        """Run at start and every elapsed duration thereafter."""
+        if not isinstance(every, datetime.timedelta) or every <= datetime.timedelta(0):
+            raise ValueError("Interval must be a positive timedelta")
+        if not isinstance(start, datetime.datetime):
+            raise TypeError("Interval start must be a datetime")
+        schedule = cls(start)
+        schedule.kind = ScheduleKind.INTERVAL
+        schedule.every = every
+        return schedule
+
+    @classmethod
+    def calendar(cls, components, *, start: datetime.datetime | None = None) -> Self:
+        schedule = cls(start, components)
+        if schedule.root is None or schedule.kind != ScheduleKind.CALENDAR:
+            raise ValueError("Calendar schedules require a recurring component")
+        return schedule
 
     @staticmethod
     def string_from_schedule(schedule):
-        origin_datetime = schedule.origin_datetime
-        if origin_datetime is None:
-            raise ValueError("Schedule is missing origin datetime.")
-        component = getattr(schedule, "root", None)
-        if component is None:
+        return schedule.to_string()
+
+    def to_string(self) -> str:
+        origin = self.origin_datetime.isoformat()
+        if self.kind == ScheduleKind.INTERVAL:
+            micros = self.every // datetime.timedelta(microseconds=1)
+            return f"v2:interval:{micros}:{origin}"
+        if self.root is None:
+            if self.kind == ScheduleKind.ONCE:
+                return f"v2:once:{origin}"
             raise ValueError("Schedule has no components.")
-        iso_datetime = datetime.datetime.isoformat(origin_datetime)
-        strings = []
-        while component:
-            strings.append(component.get_string())
-            component = component.child
-        return iso_datetime + '#' + ';'.join(strings)
-
-    @staticmethod
-    def schedule_from_string(source_string: str):
-        source_string = source_string.strip()
-        match = re.match(r'([^#]+)#', source_string)
-        if not match:
-            raise ValueError("Invalid schedule string: missing origin datetime.")
-        origin_dt = datetime.datetime.fromisoformat(match.group(1))
-        matches = re.findall(r'(\w+)=(\d+)', source_string)
-        if not matches:
-            raise ValueError("Invalid schedule string: missing components.")
-        components = []
-        for name, number in matches:
-            component_cls = components_by_string_name.get(name)
-            if component_cls is None:
-                raise ValueError(f"Unknown schedule component '{name}'.")
-            components.append(component_cls(int(number)))
-        return Schedule(origin_dt, components)
-
-    def copy(self):
-        origin_dt = self.origin_datetime
+        # Keep the original format for component chains, including legacy fixed dates.
+        parts = []
         component = self.root
-        components = []
         while component:
-            components.append(component.__class__(component.number))
+            parts.append(component.get_string())
             component = component.child
-        return Schedule(origin_dt, components)
+        return origin + "#" + ";".join(parts)
 
+    @classmethod
+    def schedule_from_string(cls, source_string: str) -> Self:
+        source = source_string.strip()
+        if source.startswith("v2:once:"):
+            return cls.once(datetime.datetime.fromisoformat(source.removeprefix("v2:once:")))
+        if source.startswith("v2:interval:"):
+            micros, _, start = source.removeprefix("v2:interval:").partition(":")
+            return cls.interval(datetime.timedelta(microseconds=int(micros)),
+                                start=datetime.datetime.fromisoformat(start))
 
-    def to_string(self):
-        return self.string_from_schedule(self)
+        origin, sep, body = source.partition("#")
+        if not sep or not origin:
+            raise ValueError("Invalid schedule string: missing origin datetime.")
+        components = []
+        for field in body.rstrip(";").split(";"):
+            name, _, number = field.partition("=")
+            component_cls = components_by_string_name.get(name)
+            if component_cls is None or not number.isdecimal():
+                raise ValueError(f"Invalid schedule component: {field!r}")
+            if component_cls is Weekdays:
+                components.append(Weekdays.from_mask(int(number)))
+            else:
+                components.append(component_cls(int(number)))
+        return cls(datetime.datetime.fromisoformat(origin), components)
 
-    def __init__(self, origin_datetime:datetime.datetime|None=None, components=None):
-        self.origin_datetime = origin_datetime or now_local()
-        self.root = None
-        if not components:
-            return
-        self.root = components[0]
-        last_component = self.root
-        for component in components[1:]:
-            last_component.add_child(component)
-            last_component = component
+    def copy(self) -> Self:
+        return deepcopy(self)
+
+    def _fixed_datetime(self, origin):
+        if self.root is None:
+            return origin
+        # A legacy fixed date can predate construction of the schedule.
+        start = self.root._start_of_cur_unit(origin)
+        if isinstance(self.root, Year):
+            start = datetime.datetime(self.root.number, 1, 1)
+        return self.root.get_next_datetime(start, start)
+
+    def _occurrence(self, when: datetime.datetime, *, initial=False) -> datetime.datetime | None:
+        result = self._next(when, initial=initial)
+        if result is None or result.tzinfo is None:
+            return result
+        return result.astimezone(when.tzinfo or self.origin_datetime.tzinfo)
+
+    def _next(self, current, *, initial=False):
+        # Aware queries use their time zone as the job's wall clock. For naive
+        # queries the origin supplies the zone, if known.
+        origin = self.origin_datetime
+        zone = current.tzinfo or origin.tzinfo
+        utc = datetime.timezone.utc
+        if zone is not None:
+            if current.tzinfo is None:
+                current = localize_wall_time(current, zone)
+            if origin.tzinfo is None:
+                origin = localize_wall_time(origin, zone)
+            current = current.astimezone(utc)
+            origin = origin.astimezone(utc)
+
+        if self.kind == ScheduleKind.INTERVAL:
+            if current <= origin:
+                return origin
+            count, remainder = divmod(current - origin, self.every)
+            try:
+                return origin + self.every * (count + bool(remainder))
+            except OverflowError:
+                return None
+
+        if self.root is None:
+            candidate = origin
+        else:
+            local_origin = origin.astimezone(zone).replace(tzinfo=None) if zone else origin
+            local_now = current.astimezone(zone).replace(tzinfo=None) if zone else current
+            if self.kind == ScheduleKind.ONCE:
+                candidate = self._fixed_datetime(local_origin)
+            else:
+                candidate = self.root.get_next_datetime(local_origin, local_now)
+            if zone and self.kind == ScheduleKind.CALENDAR:
+                # Sub-day repetitions can occur twice in a repeated hour.
+                component = self.root
+                repeats_within_hour = False
+                while component is not None:
+                    if isinstance(component, (EveryHour, EveryMinute, EverySecond)):
+                        repeats_within_hour = True
+                    component = component.child
+
+                # A nonexistent wall time rolls forward by the size of the
+                # gap. Look back into that gap while its rolled occurrence
+                # can still be in the future (e.g. 02:30 -> 03:30).
+                current_offset = current.astimezone(zone).utcoffset()
+                prior_offset = current_offset
+                if local_now.date() > datetime.date.min:
+                    prior_day = local_now - datetime.timedelta(days=1)
+                    prior_offset = prior_day.replace(tzinfo=zone).utcoffset()
+                gap_candidate = None
+                if current_offset > prior_offset:
+                    gap = current_offset - prior_offset
+                    wall = self.root.get_next_datetime(local_origin, local_now - gap)
+                    if wall is not None and wall < local_now:
+                        rolled = localize_wall_time(wall, zone)
+                        if rolled.replace(tzinfo=None) > wall:
+                            instant = rolled.astimezone(utc)
+                            if instant >= current:
+                                gap_candidate = instant
+
+                # Daily and coarser rules select the first instance of an
+                # ambiguous time. If it has passed, advance the wall rule.
+                while candidate is not None:
+                    instant = localize_wall_time(
+                        candidate, zone, after=current if repeats_within_hour else None
+                    ).astimezone(utc)
+                    if instant >= current:
+                        break
+                    candidate = self.root.get_next_datetime(
+                        local_origin, candidate + datetime.timedelta(microseconds=1)
+                    )
+                else:
+                    instant = None
+                candidate = instant
+                if gap_candidate is not None and (candidate is None or gap_candidate < candidate):
+                    candidate = gap_candidate
+            elif candidate is not None and zone:
+                candidate = localize_wall_time(candidate, zone).astimezone(utc)
+            if candidate is None:
+                return None
+
+        if candidate < current and not (initial and self.kind == ScheduleKind.ONCE):
+            return None
+        return candidate
+
+    def next_at_or_after(self, when: datetime.datetime) -> datetime.datetime | None:
+        """Return the first eligible occurrence, including an exact match."""
+        return self._occurrence(when)
+
+    def next_after(self, when: datetime.datetime) -> datetime.datetime | None:
+        """Return the first occurrence strictly later than the given instant."""
+        if when.tzinfo is None:
+            return self.next_at_or_after(when + datetime.timedelta(microseconds=1))
+        after = when.astimezone(datetime.timezone.utc) + datetime.timedelta(microseconds=1)
+        return self.next_at_or_after(after.astimezone(when.tzinfo))
+
+    def get_initial_datetime(self, current_datetime: datetime.datetime) -> datetime.datetime | None:
+        """Include an overdue one-time occurrence on the first poll."""
+        return self._occurrence(current_datetime, initial=True)
 
     def get_next_datetime(self, current_datetime: datetime.datetime) -> datetime.datetime | None:
-        if not current_datetime or self.root is None:
+        if current_datetime is None:
             return None
-        return self.root.get_next_datetime(self.origin_datetime, current_datetime)
+        return self.next_at_or_after(current_datetime)
 
     def transcribe(self):
+        if self.kind == ScheduleKind.INTERVAL:
+            return f"с интервалом {self.every} начиная с {self.origin_datetime.isoformat(' ')}"
+        if self.kind == ScheduleKind.ONCE and self.root is None:
+            return self.origin_datetime.isoformat(" ")
         components = []
         component = self.root
 
@@ -424,16 +639,16 @@ class Schedule:
         while components:
             match components:
                 case EveryYear(1), Month(month), Day(day), *rest:
-                    segment = f'каждое {day} {format_month(month, 'а', 'я')}'
+                    segment = f'каждое {day} {format_month(month, "а", "я")}'
 
                 case Year(year), Month(month), Day(day), *rest:
-                    segment = f'{day} {format_month(month, 'а', 'я')} {year} года'
+                    segment = f'{day} {format_month(month, "а", "я")} {year} года'
 
                 case EveryYear(1), Month(month), *rest:
                     segment = f'каждый {format_month(month)}'
 
                 case Year(year), Month(month), *rest:
-                    segment = f'в {format_month(month, 'е')} {year} года'
+                    segment = f'в {format_month(month, "е")} {year} года'
 
                 case EveryYear(year), *rest:
                     segment = f'каждый {empty_str_if_one(year)}год'
@@ -448,13 +663,17 @@ class Schedule:
                     segment = f'каждые {month} месяца {day} числа'
 
                 case Month(month), Day(day), *rest:
-                    segment = f'{day} {format_month(month, 'а', 'я')}'
+                    segment = f'{day} {format_month(month, "а", "я")}'
 
                 case EveryMonth(month), *rest:
                     segment = f'каждый {empty_str_if_one(month)}месяц'
 
                 case Month(month), *rest:
                     segment = format_month(month)
+
+                case EveryWeek(week), Weekdays() as weekdays, *rest:
+                    names = ", ".join(on_day_of_the_week_phrase_list[d] for d in weekdays.days)
+                    segment = f'по дням недели: {names}' if week == 1 else f'каждые {week} недели: {names}'
 
                 case EveryWeek(week), Day(day), *rest:
                     segment = (f'кажд{day_of_the_week_inflection_list[day]} '
@@ -566,404 +785,6 @@ months_day_count = {
     'дек': 31
 }
 
-re_every = r'\bкажд\w{0,3}\W*'
-
-re_tomorrow = r'\bзавтра\W*'
-re_day_after_tomorrow = r'\bпослезавтра\W*'
-
-re_every_year = re_every + r'(?P<year>\b[1-9][0-9]*\b)?\W*((г\b)|(год\w?\b)|(лет\b))'
-re_year = r'(?P<in>\bв+\W*)?(?P<year>\b\d\d\d\d\b)\W*(?P<year_word>(г\b)|(год\w?\b))?'
-re_month_day = r'\b(?P<day>([1-9])|([0-2][0-9])|(3[0-1]))\W*(числ\w)?\W*' \
-               r'(?P<month>янв|фев|мар|апр|май|мая|июн|июл|авг|сен|окт|ноя|дек)\w*'
-re_every_month = re_every + r'\b((?P<month_number>([1-9])|([1-9][0-9]))?\W*((месяц\w*)|(мес)\b))'
-re_every_month_name = re_every + r'(\b(?P<month>янв|фев|мар|апр|май|мая|июн|июл|авг|сен|окт|ноя|дек)\w*)'
-re_month = r'\b((?P<month_number>([1-9])|(1[0-2]))\W*((месяц\w?)|(мес)\b))' \
-           r'|(\b(?P<month>янв|фев|мар|апр|май|мая|июн|июл|авг|сен|окт|ноя|дек)\w*)'
-
-re_week = r'\b(?P<week>([1-9])|([1-9][0-9]))\W*((недел\w)|(нед)\b)'
-re_every_week = re_every + r'\b(?P<week>([1-9])|([1-9][0-9]))?\W*((недел\w)|(нед)\b)'
-re_weekday = r'(в?о?\W*\b(?P<weekd>понедельник|вторник|сред' \
-             r'|четверг|пятниц|суббот|воскресень)\w*)|(в?о?\W*\b(?P<weekds>пн|вт|ср' \
-             r'|чт|пт|сб|вс)\b)'
-re_every_weekday = r'((\bкажд\w{0,3}\b)|(\bпо\b))(в?о?\W*\b(?P<weekd>понедельник|вторник|сред' \
-                   r'|четверг|пятниц|суббот|воскресень)\w*)|(в?о?\W*\b(?P<weekds>пн|вт|ср' \
-                   r'|чт|пт|сб|вс)\b)'
-re_day_of_month = r'\b((?P<day_of_month>([1-9])|([0-2][0-9])|(3[0-1]))\W*(числ\w))'
-re_every_day = re_every + r'((?P<day_number>[1-9][0-9]*)?\W*(день\b|дн\w?\w?))'
-re_day = r'((?P<day_number>[1-9][0-9]*)\W*(день\b|дн\w?\w?))'
-
-re_every_hour = re_every + r'\b(?P<hour>[1-9][0-9]*)?\W*((час(а|(ов))?)|ч)\b'
-re_hour = r'\bв?\W*(?P<hour>([1-9])|(1[0-9])|(2[0-3]))?\W*(час(а|(ов))?)|ч\W*' \
-          r'(?P<time_of_day>(утра)|(дня)|(вечера)|(ночи))?'
-
-re_hour_minute = r'\b(?P<hour>[0-9]|(0?[1-9])|(1[0-9])|(2[0-3])):(?P<min>[0-5][0-9])'
-re_hour_minute_second = re_hour_minute + r':(?P<sec>[0-5][0-9])'
-
-re_every_minute = re_every + r'\b(?P<min>[1-9][0-9]*)?\W*(мин(ут\w?)?|м)\b'
-re_minute = r'\bв?\W*(?P<min>([1-9])|([1-5][0-9]))\W*(м|мин(ут\w?)?)\b'
-
-re_every_second = re_every + r'\b(?P<sec>[1-9][0-9]*)?\W*((с\b)|сек(унд\w?)?)\b'
-re_second = r'\bв?\W*(?P<sec>([1-9])|([1-5][0-9]))\W*((с\b)|сек(унд\w?)?)\b'
-
-re_starting_with = r'\bначиная\W*с?\W*'
-
-parsers = []
-
-
-def parser(*excludes):
-    def decorator(func):
-        parsers.append(func)
-        func.excludes = set(excludes)
-        return func
-
-    return decorator
-
-
-@parser(EveryYear, Year, EveryMonth, Month, EveryWeek, Week, EveryDay, Day)
-def parse_days_after_tomorrow(source: str):
-    match = re.search(re_day_after_tomorrow, source)
-    if not match:
-        return
-
-    return match, Day(3)
-
-
-@parser(EveryYear, Year, EveryMonth, Month, EveryWeek, Week, EveryDay, Day)
-def parse_tomorrow(source: str):
-    match = re.search(re_tomorrow, source)
-    if not match:
-        return
-
-    return match, Day(2)
-
-
-@parser(EveryYear, Year)
-def parse_every_year(source: str):
-    match = re.search(re_every_year, source)
-    if not match:
-        return
-
-    if match['year']:
-        return match, EveryYear(int(match['year']))
-    else:
-        return match, EveryYear(1)
-
-
-@parser(EveryYear, Year)
-def parse_year(source: str):
-    match = re.search(re_year, source)
-    if match and (match['in'] or match['year_word']):
-        return match, Year(int(match['year']))
-
-
-@parser(EveryYear, Year, EveryMonth, Month, EveryWeek, Week, EveryDay, Day)
-def parse_every_month_day(source: str):
-    match = re.search(re_every + re_month_day, source)
-    if match:
-        month = match['month']
-        day = int(match['day'])
-        days_in_month = months_day_count[month]
-        if day > days_in_month:
-            raise MonthExceededError(
-                f"В месяце {month} только {days_in_month} дней, а не {day}!", day,
-                days_in_month, match.start(), match.end())
-        return match, EveryYear(1), Month(months_lookup[month]), Day(day)
-
-
-@parser(EveryYear, Year, EveryMonth, Month, EveryWeek, Week, EveryDay, Day)
-def parse_any_year_month_day(source: str):
-    match = re.search(re_month_day, source)
-    if match:
-        month = match['month']
-        day = int(match['day'])
-        days_in_month = months_day_count[month]
-        if day > days_in_month:
-            raise MonthExceededError(
-                f"В месяце {month} только {days_in_month} дней, а не {day}!", day,
-                days_in_month, match.start(), match.end())
-        return match, AnyYear(), Month(months_lookup[month]), Day(day)
-
-
-@parser(EveryMonth, Month, EveryWeek, Week, EveryDay, Day)
-def parse_month_day(source: str):
-    match = re.search(re_month_day, source)
-    if match:
-        month = match['month']
-        day = int(match['day'])
-        days_in_month = months_day_count[month]
-        if day > days_in_month:
-            raise MonthExceededError(
-                f"В месяце {month} только {days_in_month} дней, а не {day}!", day,
-                days_in_month, match.start(), match.end())
-        return match, Month(months_lookup[month]), Day(day)
-
-
-@parser(EveryYear, Year, EveryMonth, Month)
-def parse_every_month_name(source: str):
-    match = re.search(re_every_month_name, source)
-    if match:
-        return match, EveryYear(1), Month(months_lookup[match['month']])
-
-
-@parser(EveryMonth, Month)
-def parse_every_month(source: str):
-    match = re.search(re_every_month, source)
-    if match:
-        if match['month_number']:
-            return match, EveryMonth(int(match['month_number']))
-        else:
-            return match, EveryMonth(1)
-
-
-@parser(EveryYear, Year, EveryMonth, Month)
-def parse_any_year_month(source: str):
-    match = re.search(re_month, source)
-    if not match:
-        return
-    if match['month_number']:
-        return match, AnyYear(), Month(int(match['month_number']))
-    if match['month']:
-        return match, AnyYear(), Month(months_lookup[match['month']])
-
-
-@parser(EveryMonth, Month)
-def parse_month(source: str):
-    match = re.search(re_month, source)
-    if not match:
-        return
-    if match['month_number']:
-        return match, Month(int(match['month_number']))
-    if match['month']:
-        return match, Month(months_lookup[match['month']])
-
-
-@parser(EveryWeek, Week)
-def parse_every_week(source: str):
-    match = re.search(re_every_week, source)
-    if match:
-        if match['week']:
-            return match, EveryWeek(int(match['week']))
-        else:
-            return match, EveryWeek(1)
-
-
-@parser(EveryWeek, Week)
-def parse_week(source: str):
-    match = re.search(re_week, source)
-    if match:
-        return match, Week(int(match['week']))
-
-
-@parser(EveryWeek, Week, EveryDay, Day)
-def parse_every_weekday(source: str):
-    match = re.search(re_every_weekday, source)
-    if match:
-        if match['weekd']:
-            day = days_of_week_lookup[match['weekd']]
-        else:
-            day = days_of_week_lookup[match['weekds']]
-        return match, EveryWeek(1), Day(day)
-
-
-@parser(EveryWeek, Week, EveryDay, Day)
-def parse_closest_weekday(source: str):
-    match = re.search(re_weekday, source)
-    if match:
-        if match['weekd']:
-            day = days_of_week_lookup[match['weekd']]
-        else:
-            day = days_of_week_lookup[match['weekds']]
-        return match, Week(1), Day(day)
-
-
-@parser(EveryDay, Day)
-def parse_weekday(source: str):
-    match = re.search(re_weekday, source)
-    if match:
-        if match['weekd']:
-            day = days_of_week_lookup[match['weekd']]
-        else:
-            day = days_of_week_lookup[match['weekds']]
-        return match, Day(day)
-
-
-@parser(EveryMonth, Month, EveryWeek, Week, EveryDay, Day)
-def parse_every_day_of_month(source: str):
-    match = re.search(re_every + re_day_of_month, source)
-    if match:
-        return match, EveryMonth(1), Day(int(match['day_of_month']))
-
-
-@parser(EveryWeek, Week, EveryDay, Day)
-def parse_day_of_month(source: str):
-    match = re.search(re_day_of_month, source)
-    if match:
-        return match, Day(int(match['day_of_month']))
-
-
-@parser(EveryDay, Day)
-def parse_every_day(source: str):
-    match = re.search(re_every_day, source)
-    if not match:
-        return
-    if match['day_number']:
-        return match, EveryDay(int(match['day_number']))
-    return match, EveryDay(1)
-
-
-@parser(EveryDay, Day)
-def parse_day(source: str):
-    match = re.search(re_day, source)
-    if match:
-        return match, Day(int(match['day_number']))
-
-
-@parser(EveryHour, Hour, EveryMinute, Minute, EverySecond, Second)
-def parse_hour_minute_second(source: str):
-    match = re.search(re_hour_minute_second, source)
-    if match:
-        return match, Hour(int(match['hour'])), Minute(int(match['min'])), Second(int(match['sec']))
-
-
-@parser(EveryHour, Hour, EveryMinute, Minute)
-def parse_hour_minute(source: str):
-    match = re.search(re_hour_minute, source)
-    if match:
-        return match, Hour(int(match['hour'])), Minute(int(match['min']))
-
-
-@parser(EveryHour, Hour)
-def parse_every_hour(source: str):
-    match = re.search(re_every_hour, source)
-    if not match:
-        return
-    if match['hour']:
-        return match, EveryHour(int(match['hour']))
-    return match, EveryHour(1)
-
-
-@parser(EveryHour, Hour)
-def parse_hour(source: str):
-    match = re.search(re_hour, source)
-    if not match:
-        return
-    hour = 1
-    if match['hour']:
-        hour = int(match['hour'])
-    if hour > 12:
-        return match, Hour(hour)
-
-    time_of_day = match['time_of_day']
-    if time_of_day == 'ночи' and hour >= 9 or time_of_day == 'вечера' and hour >= 3:
-        return match, Hour((hour + 12) % 24)
-
-    if (time_of_day == 'дня' or not time_of_day) and hour <= 6:
-        return match, Hour(hour + 12)
-
-    return match, Hour(hour)
-
-
-@parser(EveryMinute, Minute)
-def parse_every_minute(source: str):
-    match = re.search(re_every_minute, source)
-    if not match:
-        return
-    if match['min']:
-        return match, EveryMinute(int(match['min']))
-    return match, EveryMinute(1)
-
-
-@parser(EveryMinute, Minute)
-def parse_minute(source: str):
-    match = re.search(re_minute, source)
-    if match:
-        return match, Minute(int(match['min']))
-
-
-@parser(EverySecond, Second)
-def parse_every_second(source: str):
-    match = re.search(re_every_second, source)
-    if not match:
-        return
-    if match['sec']:
-        return match, EverySecond(int(match['sec']))
-    return match, EverySecond(1)
-
-
-@parser(EverySecond, Second)
-def parse_second(source: str):
-    match = re.search(re_second, source)
-    if match:
-        return match, Second(int(match['sec']))
-
-
-def parse_schedule(source: str):
-    source = source.lower()
-
-    parse_data = datetimeparser.find_timedelta_substring(source)
-    if parse_data:
-        dt = parse_data.result
-        return Schedule(now_local(), (Year(dt.year), Month(dt.month), Day(dt.day), Hour(dt.hour), Minute(dt.minute), Second(dt.second)))
-
-    starting_with_match = re.search(re_starting_with, source)
-    if starting_with_match:
-        starting_with_string = source[starting_with_match.end():]
-        start_date_time, remaining_string = datetimeparser.parse_date_time(starting_with_string)
-        if start_date_time is None:
-            start_date_time = now_local()
-        source = source[:starting_with_match.start()] + remaining_string
-    else:
-        start_date_time = now_local()
-
-    components = []
-    used_components = set()
-    for parser_func in parsers:
-        if used_components.isdisjoint(parser_func.excludes):
-            results = parser_func(source)
-            if results:
-                match = results[0]
-                results = results[1:]
-                for result in results:
-                    components.append(result)
-                used_components |= parser_func.excludes
-                if match:
-                    source = source[:match.start()] + source[match.end():]
-    if not components:
-        return None
-
-    has_time_of_day = any(isinstance(component, (Hour, Minute, Second)) for component in components)
-    has_time_interval = any(isinstance(component, (EveryHour, EveryMinute, EverySecond)) for component in components)
-    has_date_component = any(
-        isinstance(
-            component,
-            (EveryDay, Day, EveryWeek, Week, EveryMonth, Month, EveryYear, Year, AnyYear),
-        )
-        for component in components
-    )
-    if has_time_of_day and not has_time_interval and not has_date_component:
-        components.insert(0, EveryDay(1))
-
-    new_schedule = Schedule(start_date_time, components)
-    if isinstance(new_schedule.root, AnyYear):
-        next_date_time = new_schedule.get_next_datetime(start_date_time)
-        year_component = Year(next_date_time.year)
-        year_component.add_child(new_schedule.root.child)
-        new_schedule.root = year_component
-
-    return new_schedule
-
-
-def schedule_from_datetime(source: datetime.datetime):
-    components = [
-        Year(source.year),
-        Month(source.month),
-        Day(source.day),
-        Hour(source.hour),
-        Minute(source.minute),
-        Second(source.second)
-    ]
-    return Schedule(now_local(), components)
-
 
 month_names_list = [
     'январь',
@@ -1030,3 +851,10 @@ def empty_str_if_one(value):
         return ''
 
     return f'{value} '
+
+
+def schedule_from_datetime(source: datetime.datetime) -> Schedule:
+    return Schedule.once(source)
+
+
+from .schedule_parser import ScheduleParseResult, parse_schedule, parse_schedule_result

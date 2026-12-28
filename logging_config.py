@@ -25,7 +25,7 @@ def configure_logging(
     propagate: bool = False,
 ) -> logging.Logger:
     if logger_name is None:
-        logger_name = __name__.split(".", 1)[0]
+        logger_name = __package__ or __name__
 
     logger = logging.getLogger(logger_name)
     logger.setLevel(level)

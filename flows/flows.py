@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from dataclasses import dataclass
 from typing import Any, ClassVar, Generic, TypeVar
 
@@ -11,12 +12,15 @@ from telegram.error import BadRequest
 
 from .registry import FlowRegistry
 from .. import Scope
+from ..model_persistence import validate_persisted_model
 from ..tg.view import MessageView
 
 if TYPE_CHECKING:
     from telegram import Message
 
 logger = logging.getLogger(__name__)
+
+RENDER_ID_KEY = "__frankiebot_render_id"
 
 
 @dataclass
@@ -31,6 +35,11 @@ class FlowResult:
     replaced_by_flow_id: int | None = None
     callback_answer: CallbackAnswer | None = None
     skip_render: bool = False
+    superseded: bool = False
+
+    @property
+    def finished(self) -> bool:
+        return self.cleared or self.replaced_by_flow_id is not None or self.superseded
 
 
 C = TypeVar("C", bound=BaseModel)
@@ -40,7 +49,8 @@ def _parse_context(model_cls: type[C], data: dict[str, Any] | C | None) -> C:
     payload = data or {}
     if isinstance(payload, model_cls):
         return payload
-    return model_cls.model_validate(payload)
+    # Persisted contexts use field names, including for aliased fields.
+    return validate_persisted_model(model_cls, payload)
 
 class BaseFlow(Generic[C]):
     flow_kind: ClassVar[str]
@@ -72,6 +82,9 @@ class BaseFlow(Generic[C]):
         self.state = state
         self.context: C = _parse_context(self.context_model, context)
         self.menu_message_id = menu_message_id
+        self.render_id: str | None = None
+        # Assigned by the manager after construction for custom flow constructors.
+        self.revision: str | None = None
         self.result = FlowResult()
         logger.debug(
             "Initialized %s flow (flow_id=%s, chat_id=%s, state=%s)",
@@ -90,7 +103,41 @@ class BaseFlow(Generic[C]):
 
     def export_context(self) -> dict[str, Any]:
         # Use JSON mode so datetimes and other types are serialized safely for JSON columns.
-        return self.context.model_dump(mode="json")
+        return self.context.model_dump(mode="json", by_alias=False)
+
+    def persisted_context(self) -> dict[str, Any]:
+        context = self.export_context()
+        if RENDER_ID_KEY in context:
+            raise ValueError(f"Flow context contains reserved key {RENDER_ID_KEY!r}")
+        if self.render_id is not None:
+            context[RENDER_ID_KEY] = self.render_id
+        return context
+
+    def render_payload(self, view: MessageView) -> dict[str, Any]:
+        # A fresh identity distinguishes queued callbacks even if a database
+        # reuses a flow ID or the same action appears in the next menu.
+        render_id = secrets.token_urlsafe(6)
+        payload = view.to_payload(self.flow_kind, self.id, render_id=render_id)
+        self.render_id = render_id
+        return payload
+
+    async def _remove_menu(self) -> None:
+        if self.menu_message_id is None:
+            return
+        logger.debug(
+            "Removing flow menu (flow_id=%s, chat_id=%s, message_id=%s)",
+            self.id,
+            self.chat_id,
+            self.menu_message_id,
+        )
+        try:
+            await self.scope.tg.delete_message(self.chat_id, self.menu_message_id)
+        except BadRequest:
+            try:
+                await self.scope.tg.edit_message(self.chat_id, self.menu_message_id, MessageView(buttons=[]))
+            except BadRequest:
+                logger.debug("Previous menu unavailable (message_id=%s)", self.menu_message_id)
+        self.menu_message_id = None
 
 
 class ChatFlow(BaseFlow[C]):
@@ -116,22 +163,7 @@ class ChatFlow(BaseFlow[C]):
         await self.scope.flows.clear_chat_flow(self.id)
 
     async def teardown(self) -> None:
-        if self.menu_message_id is None:
-            return
-        logger.debug(
-            "Tearing down chat flow menu (flow_id=%s, chat_id=%s, message_id=%s)",
-            self.id,
-            self.chat_id,
-            self.menu_message_id,
-        )
-        try:
-            await self.scope.tg.delete_message(self.chat_id, self.menu_message_id)
-        except BadRequest:
-            try:
-                await self.scope.tg.edit_message(self.chat_id, self.menu_message_id, MessageView(buttons=[]))
-            except BadRequest:
-                pass
-        self.menu_message_id = None
+        await self._remove_menu()
 
     async def replace_menu(self) -> None:
         await self.teardown()
@@ -190,9 +222,9 @@ class CardFlow(BaseFlow[C]):
         FlowRegistry.register_card_flow(full_type, cls)
 
     async def destroy(self) -> None:
-        self.result.cleared = True
         logger.info("Destroying card flow (flow_id=%s, chat_id=%s)", self.id, self.chat_id)
         await self.scope.flows.destroy_card(self.id)
+        self.result.cleared = True
 
     async def replace(
         self,

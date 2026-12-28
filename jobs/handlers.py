@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import logging
+from copy import deepcopy
 from typing import Any, ClassVar, Generic, TYPE_CHECKING, TypeVar
 
 from pydantic import BaseModel
 
 from .registry import JobRegistry
+from .schedule_validation import validate_schedule
+from ..model_persistence import validate_persisted_model
 from ..schedule import Schedule
 
 if TYPE_CHECKING:
@@ -20,13 +23,15 @@ def _parse_payload(model_cls: type[PayloadT] | None, data: dict[str, Any] | Payl
     payload = data or {}
     if model_cls is None:
         if isinstance(payload, BaseModel):
-            return payload.model_dump()
+            return payload.model_dump(mode="json", by_alias=False)
         if isinstance(payload, dict):
-            return payload
+            # Keep the ORM's original JSON intact for change detection at commit.
+            return deepcopy(payload)
         return {}
     if isinstance(payload, model_cls):
         return payload
-    return model_cls.model_validate(payload)
+    # Accept both incoming aliases and field names from older stored payloads.
+    return validate_persisted_model(model_cls, payload)
 
 
 class JobHandler(Generic[PayloadT]):
@@ -72,15 +77,15 @@ class JobHandler(Generic[PayloadT]):
 
     def export_payload(self) -> dict[str, Any]:
         if isinstance(self.payload, BaseModel):
-            return self.payload.model_dump()
+            return self.payload.model_dump(mode="json", by_alias=False)
         if isinstance(self.payload, dict):
             return self.payload
         return {}
 
     def set_schedule(self, schedule: Schedule | str) -> None:
         if isinstance(schedule, Schedule):
-            self.schedule = Schedule.string_from_schedule(schedule)
-            return
+            schedule = Schedule.string_from_schedule(schedule)
+        validate_schedule(schedule)
         self.schedule = schedule
 
     async def handle(self) -> None:

@@ -13,6 +13,8 @@ _command_registry: dict[str, type[CommandHandlerProtocol]] = {}
 
 
 def command_handler(command: str):
+    command = command.casefold()
+
     def decorator(handler_cls: type[CommandHandlerProtocol]):
         existing = _command_registry.get(command)
         if existing and existing is not handler_cls:
@@ -27,4 +29,4 @@ def command_handler(command: str):
 
 
 def get_command_handler(command: str) -> type[CommandHandlerProtocol] | None:
-    return _command_registry.get(command)
+    return _command_registry.get(command.casefold())

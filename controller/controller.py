@@ -4,7 +4,7 @@ import asyncio
 import logging
 from typing import Any, TYPE_CHECKING
 
-from .scope import ScopeFactory
+from .scope import ScopeFactory, managed_scope
 from .router import Router
 from ..jobs.runner import JobRunner
 
@@ -65,6 +65,8 @@ class Controller:
             if hooks is None:
                 raise ValueError("Controller requires router or hooks")
             router = Router(hooks)
+        self.bot = getattr(hooks, "bot", None)
+        self.uses_default_telegram_gateway = getattr(hooks, "uses_default_telegram_gateway", False)
         self._scope_factory = scope_factory
         self._router = router
         self._job_runner = job_runner or JobRunner(self._scope_factory)
@@ -92,14 +94,18 @@ class Controller:
             return
         logger.info("Stopping job runner")
         self._jobs_stop.set()
-        await self._jobs_task
+        await asyncio.shield(self._jobs_task)
 
     async def _run_job_loop(self) -> None:
         assert self._jobs_stop is not None
         logger.info("Job runner loop started")
         while not self._jobs_stop.is_set():
             try:
-                await self._job_runner.run_pending(limit=self._job_run_limit)
+                # Custom runners may only support the original limit keyword.
+                if type(self._job_runner) is JobRunner:
+                    await self._job_runner.run_pending(limit=self._job_run_limit, stop_event=self._jobs_stop)
+                else:
+                    await self._job_runner.run_pending(limit=self._job_run_limit)
             except Exception:
                 logger.exception("Job runner loop failed")
             try:
@@ -112,21 +118,19 @@ class Controller:
         update_id = getattr(update, "update_id", None)
         chat_id = _extract_chat_id(update)
         logger.info("Handling update %s (chat_id=%s)", update_id, chat_id)
-        scope = await self._scope_factory.open()
         try:
-            setattr(scope.uow, "audit_source", "telegram_bot")
-            user = _extract_user(update)
-            if user is not None and hasattr(scope.uow, "users"):
-                await scope.uow.users.upsert_from_telegram(user)
-                user_id = getattr(user, "id", None)
-                if isinstance(user_id, int):
-                    setattr(scope.uow, "audit_actor_user_id", user_id)
+            async with managed_scope(self._scope_factory) as scope:
+                scope.uow.audit_source = "telegram_bot"
+                user = _extract_user(update)
+                if user is not None and hasattr(scope.uow, "users"):
+                    await scope.uow.users.upsert_from_telegram(user)
+                    user_id = getattr(user, "id", None)
+                    if isinstance(user_id, int):
+                        scope.uow.audit_actor_user_id = user_id
 
-            handler = await self._router.route(scope, update)
-            await handler.handle(scope, update)
-            await self._scope_factory.close_ok(scope)
+                handler = await self._router.route(scope, update)
+                await handler.handle(scope, update)
             logger.debug("Update %s handled successfully", update_id)
-        except Exception as exc:
+        except Exception:
             logger.exception("Failed to handle update %s (chat_id=%s)", update_id, chat_id)
-            await self._scope_factory.close_err(scope, exc)
             raise

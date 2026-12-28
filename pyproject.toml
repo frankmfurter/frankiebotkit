@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "frankiebot"
+version = "0.1.0a1"
+description = "Telegram bot framework for routing, stateful flows, and scheduled jobs"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "python-telegram-bot>=20.1,<23",
+    "pydantic>=2,<3",
+    "SQLAlchemy[asyncio]>=2.0,<3",
+    "tzdata; platform_system == 'Windows'",
+]
+
+[project.optional-dependencies]
+test = ["aiosqlite>=0.19,<1"]
+
+# The repository root is also the package root when checked out as a submodule.
+# Map it explicitly so installation does not depend on the checkout directory name.
+[tool.setuptools]
+packages = [
+    "frankiebot",
+    "frankiebot.controller",
+    "frankiebot.db",
+    "frankiebot.flows",
+    "frankiebot.handlers",
+    "frankiebot.jobs",
+    "frankiebot.services",
+    "frankiebot.tg",
+]
+package-dir = {frankiebot = "."}

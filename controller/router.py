@@ -14,6 +14,19 @@ from ..handlers.handlers import (
 logger = logging.getLogger(__name__)
 
 
+def _is_chat_input(message) -> bool:
+    # PTB's effective_attachment covers media, contacts, locations and polls.
+    # Payment and invoice messages are service messages, not user input.
+    if getattr(message, "successful_payment", None) or getattr(message, "invoice", None):
+        return False
+    return bool(
+        message.text
+        or getattr(message, "caption", None)
+        or getattr(message, "effective_attachment", None)
+        or getattr(message, "web_app_data", None)
+    )
+
+
 class Router:
     def __init__(self, hooks: AppHooks):
         self._hooks = hooks
@@ -27,7 +40,7 @@ class Router:
             logger.debug("Routing command message")
             return CommandHandler()
 
-        if update.message:
+        if update.message and _is_chat_input(update.message):
             chat_id = update.message.chat_id
             if await scope.flows.has_active_chat_flow(chat_id=chat_id):
                 logger.debug("Routing to active chat flow (chat_id=%s)", chat_id)

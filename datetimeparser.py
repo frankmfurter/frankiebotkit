@@ -2,7 +2,7 @@ import calendar
 import datetime
 import re
 
-from .timezone import local_time, now_local, today_local
+from .timezone import now_local
 
 days_of_week_lookup = {
     'понедельник': 0,
@@ -105,123 +105,139 @@ def add_months(source_datetime, months):
     return source_datetime.replace(year=year, month=month, day=day)
 
 
-def find_timedelta_substring(source: str, start_pos=0, end_pos=None):
-    source = source.lower()
-    end_pos = end_pos or len(source)
-    string_to_search = source[start_pos:end_pos]
-    new_match = re.search(r'\W*через\W*((час)|(день)|(неделю)|(месяц)'
-                          r'|(((\d+)\W*месяц\w*)?\W*((\d+)\W*недел\w*)?\W*'
-                          r'((\d+)\W*(день|дн\w*))?\W*'
-                          r'((\d+)\W*час\w*)?\W*((\d+)\W*минут\w*)?))', string_to_search,
-                          re.IGNORECASE)
-    if not new_match or not new_match[1]:
-        return None
-    months, weeks, days, hours, minutes = 0, 0, 0, 0, 0
-    if new_match[2]:
-        hours = 1
-    elif new_match[3]:
-        days = 1
-    elif new_match[4]:
-        weeks = 1
-    elif new_match[5]:
-        months = 1
-    else:
-        if new_match[8]:
-            months = int(new_match[8])
-        if new_match[10]:
-            weeks = int(new_match[10])
-        if new_match[12]:
-            days = int(new_match[12])
-        if new_match[15]:
-            hours = int(new_match[15])
-        if new_match[17]:
-            minutes = int(new_match[17])
-    parsed_delta = datetime.timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes)
-    new_datetime = add_months(now_local(), months) + parsed_delta
-    return ParseResult(new_datetime, new_match.start(), new_match.end())
+_DURATION_PREFIX = re.compile(r'\bчерез\s+', re.IGNORECASE)
+_DURATION_PART = re.compile(
+    r'(?:(?P<count>[0-9]+)\s*|(?=месяц\b|неделю\b|день\b|час\b|минуту\b|секунду\b))'
+    r'(?:(?P<months>месяц(?:а|ев)?|мес)|(?P<weeks>недел[юияь]|нед)'
+    r'|(?P<days>день|дня|дней|дн|д)|(?P<hours>час(?:а|ов)?|ч)'
+    r'|(?P<minutes>минут[ауые]?|мин|м)|(?P<seconds>секунд[ауые]?|сек|с))'
+    r'(?=\d|\W|$)',
+    re.IGNORECASE,
+)
+_DURATION_SEPARATOR = re.compile(r'(?:\s*,\s*|\s+)(?:и\s+)?|(?=\d)', re.IGNORECASE)
 
 
-def find_date_substring(source: str, start_pos=0, end_pos=None):
-    source = source.lower()
-    end_pos = end_pos or len(source)
+def find_timedelta_substring(source: str, start_pos=0, end_pos=None, *, now=None):
+    """Match a Russian duration introduced by «через», returning absolute offsets."""
+    end = len(source) if end_pos is None else end_pos
+    for prefix in _DURATION_PREFIX.finditer(source, start_pos, end):
+        pos = prefix.end()
+        units = {}
+        part = _DURATION_PART.match(source, pos, end)
+        while part:
+            unit = part.lastgroup
+            if unit in units:
+                return None
+            try:
+                units[unit] = int(part['count'] or 1)
+            except ValueError:
+                return None
+            pos = part.end()
+            separator = _DURATION_SEPARATOR.match(source, pos, end)
+            if not separator:
+                break
+            part = _DURATION_PART.match(source, separator.end(), end)
+            if not part and separator.end() < end and source[separator.end()].isdigit():
+                return None
+        if not units:
+            continue
+        if not any(units.values()):
+            return None
+        clock = now if now is not None else now_local()
+        try:
+            start = add_months(clock, units.pop("months", 0))
+            delta = datetime.timedelta(**units)
+            if start.tzinfo is None:
+                result = start + delta
+            else:
+                result = (start.astimezone(datetime.timezone.utc) + delta).astimezone(start.tzinfo)
+        except (OverflowError, ValueError):
+            return None
+        return ParseResult(result, prefix.start(), pos)
+    return None
+
+
+def find_date_substring(source: str, start_pos=0, end_pos=None, *, now=None):
+    end_pos = len(source) if end_pos is None else end_pos
     string_to_search = source[start_pos:end_pos]
-    new_match = re.search(r'\W*(?P<tmrw>\bзавтра\b)|(?P<atmrw>\bпослезавтра\b)'
-                          r'|(в?о?\W*\b(?P<weekd>понедельник|вторник|сред'
-                          r'|четверг|пятниц|суббот|воскресень)\w*)|(в?о?\W*\b(?P<weekds>пн|вт|ср'
-                          r'|чт|пт|сб|вс)\b)'
-                          r'|(?P<date>(?P<day>[0-3]?[0-9])\W*'
-                          r'(?P<month>янв|фев|мар|апр|май|мая|июн|июл|авг|сен|окт|ноя|дек)\w*)', string_to_search,
-                          re.IGNORECASE)
+    new_match = re.search(
+        r'\b(?:на\s+)?(?:'
+        r'(?P<relative>сегодня|завтра|послезавтра)\b'
+        r'|(?:во?\s+)?(?:(?P<weekday>понедельник|вторник|сред|четверг|пятниц|суббот|воскресень)'
+        r'[ауеия]?|(?P<short>пн|вт|ср|чт|пт|сб|вс))\b'
+        r'|(?P<date>(?P<day>[0-3]?[0-9])\s*'
+        r'(?P<month>янв|фев|мар|апр|май|мая|июн|июл|авг|сен|окт|ноя|дек)\w*'
+        r'(?:\s+(?P<year>\d{4})\b(?:\s*г(?:од[ау]?)?\b\.?)?)?))',
+        string_to_search,
+        re.IGNORECASE,
+    )
     if not new_match:
         return
-    today = today_local()
-    year, month, day = today.year, today.month, today.day
-    delta = datetime.timedelta(0)
-    if new_match['tmrw']:
-        delta = datetime.timedelta(1)
-    elif new_match['atmrw']:
-        delta = datetime.timedelta(2)
-    elif new_match['weekd']:
-        day_of_week = days_of_week_lookup[new_match['weekd']]
-        week_delta = day_of_week - today.weekday() \
-            if day_of_week > today.weekday() \
-            else day_of_week - today.weekday() + 7
-        delta = datetime.timedelta(week_delta)
-    elif new_match['weekds']:
-        day_of_week = days_of_week_lookup[new_match['weekds']]
-        week_delta = day_of_week - today.weekday() \
-            if day_of_week > today.weekday() \
-            else day_of_week + 7 - today.weekday()
-        delta = datetime.timedelta(week_delta)
-    elif new_match['date']:
+    today = (now if now is not None else now_local()).date()
+    if new_match['relative']:
+        days = {'сегодня': 0, 'завтра': 1, 'послезавтра': 2}[new_match['relative'].lower()]
+        parsed_date = today + datetime.timedelta(days=days)
+    elif new_match['weekday'] or new_match['short']:
+        weekday = days_of_week_lookup[(new_match['weekday'] or new_match['short']).lower()]
+        parsed_date = today + datetime.timedelta(days=(weekday - today.weekday()) % 7 or 7)
+    else:
         day = int(new_match['day'])
-        new_month = months_lookup[new_match['month']]
-        if new_month < month:
-            year = year + 1
-        month = new_month
-        days_in_month = months_day_count[new_match['month']]
-        if days_in_month == 28 and (((year % 100) and not (year % 4)) or not (year % 400)):
-            days_in_month = 29
-        if day > days_in_month:
-            raise MonthExceededError(f"В месяце {new_match['month']} только {days_in_month} дней, а не {day}!", day,
-                                     days_in_month, new_match.start(), new_match.end())
-    parsed_date = datetime.date(year, month, day)
-    parsed_date = parsed_date + delta
-    if parsed_date < today:
-        parsed_date = parsed_date.replace(year=today.year + 1)
-    return ParseResult(parsed_date, new_match.start(), new_match.end())
+        month = months_lookup[new_match['month'].lower()]
+        year = int(new_match['year']) if new_match['year'] else today.year
+        if not new_match['year']:
+            if (month, day) < (today.month, today.day):
+                year += 1
+            if (month, day) == (2, 29):
+                while year < datetime.MAXYEAR and not calendar.isleap(year):
+                    year += 1
+        days_in_month = calendar.monthrange(year, month)[1]
+        if not 1 <= day <= days_in_month:
+            raise MonthExceededError(
+                f"В месяце {new_match['month']} только {days_in_month} дней, указано {day}.",
+                day, days_in_month, start_pos + new_match.start(), start_pos + new_match.end(),
+            )
+        parsed_date = datetime.date(year, month, day)
+    return ParseResult(parsed_date, start_pos + new_match.start(), start_pos + new_match.end())
+
+
+_TIME_RE = re.compile(
+    r'(?<![\w:])(?<!\d\.)(?P<prefix>(?:в|на)\s+)?(?P<hour>2[0-3]|[01]?[0-9])'
+    r'(?:'
+    r'(?(prefix)[:.]|:)(?P<minute>[0-5][0-9])(?::(?P<second>[0-5][0-9]))?'
+    r'|\s*(?P<unit>час(?:а|ов)?|ч)(?=\d|\W|$)'
+    r'(?:\s*(?P<minutes>[0-5]?[0-9])\s*(?:минут[ауые]?|мин|м)(?=\d|\W|$))?'
+    r'(?:\s*(?P<seconds>[0-5]?[0-9])\s*(?:секунд[ауые]?|сек|с)\b)?'
+    r')?'
+    r'(?:\s*(?P<period>утра|дня|вечера|ночи|am|pm))?(?![\w:]|\.\d)',
+    re.IGNORECASE,
+)
+
+
+def qualify_hour(hour: int, period: str | None) -> int:
+    if not period or hour > 12:
+        return hour
+    period = period.lower()
+    if period in ('дня', 'вечера', 'pm') or (period == 'ночи' and 9 <= hour < 12):
+        return hour % 12 + 12
+    return hour % 12
 
 
 def find_time_substring(source: str, start_pos=0, end_pos=None):
-    source = source.lower()
-    end_pos = end_pos or len(source)
-    string_to_search = source[start_pos:end_pos]
-    new_match = re.search(
-        r'\W*в?\W*((?P<digHMS>\b(?P<digHMS_H>[0-2]?[0-9]):(?P<digHMS_M>[0-5][0-9]):(?P<digHMS_S>[0-5][0-9])\b)'
-        r'|(?P<digHM>\b(?P<digHM_H>[0-2]?[0-9]):(?P<digHM_M>[0-5][0-9])\b)'
-        r'|(?P<wrdHMS>(\W*(?P<wrdH>[0-2]?[0-9])\W*час\w*\W*(?P<wrdampm>утра)?)'
-        r'(\W*(?P<wrdM>[0-5]?[0-9])\W*минут\w*)?(\W*(?P<wrdS>[0-5]?[0-9])\W*секунд\w*)?))', string_to_search,
-        re.IGNORECASE)
-    if not new_match:
-        return
-    hours, minutes, seconds = 0, 0, 0
-    if new_match['digHMS']:
-        hours = int(new_match['digHMS_H'])
-        minutes = int(new_match['digHMS_M'])
-        seconds = int(new_match['digHMS_S'])
-    elif new_match['digHM']:
-        hours = int(new_match['digHM_H'])
-        minutes = int(new_match['digHM_M'])
-    elif new_match['wrdHMS']:
-        hours = int(new_match['wrdH'])
-        minutes = int(new_match['wrdM']) if new_match['wrdM'] else 0
-        seconds = int(new_match['wrdS']) if new_match['wrdS'] else 0
-        if hours < 12 and not new_match['wrdampm']:
-            hours += 12
-    if hours >= 24:
-        return None
-    parsed_time = datetime.time(hours, minutes, seconds)
-    return ParseResult(parsed_time, new_match.start(), new_match.end())
+    end = len(source) if end_pos is None else end_pos
+    for match in _TIME_RE.finditer(source, start_pos, end):
+        if not (match['prefix'] or match['minute'] or match['unit'] or match['period']):
+            continue
+        if match['prefix'] and not (match['minute'] or match['unit'] or match['period']):
+            if re.match(r'\s*(?:мин\w*|сек\w*|дн\w*|м|с|д)\b', source[match.end():end], re.I):
+                continue
+        hour = qualify_hour(int(match['hour']), match['period'])
+        # Preserve the legacy afternoon default for spelled-out hours.
+        if match['unit'] and len(match['unit']) > 1 and not match['period'] and 0 < hour < 12:
+            hour += 12
+        minute = int(match['minute'] or match['minutes'] or 0)
+        second = int(match['second'] or match['seconds'] or 0)
+        return ParseResult(datetime.time(hour, minute, second), match.start(), match.end())
+    return None
 
 
 def at_datetime_string(date_time: datetime.datetime, capitalize=False):
@@ -231,26 +247,35 @@ def at_datetime_string(date_time: datetime.datetime, capitalize=False):
     return start + weekday_phrase + str(date_time.day) + month_phrase + date_time.strftime("%H:%M")
 
 
-def parse_date_time(source):
-    parse_data = find_timedelta_substring(source)
-    if parse_data:
-        return parse_data.result, source[:parse_data.start_pos] + source[parse_data.end_pos:]
+def _without_match(source: str, match: ParseResult) -> str:
+    before = source[:match.start_pos]
+    after = source[match.end_pos:]
+    return before.rstrip() + after if before else after.lstrip()
 
-    parse_date = find_date_substring(source)
+
+def parse_date_time(source, *, now=None):
+    clock = now if now is not None else now_local()
+    parse_data = find_timedelta_substring(source, now=clock)
+    if parse_data:
+        return parse_data.result, _without_match(source, parse_data)
+    if re.search(r'\bчерез\s+[+-]?\d', source, re.I):
+        return None, source
+
+    parse_date = find_date_substring(source, now=clock)
     if parse_date:
-        source = source[:parse_date.start_pos] + source[parse_date.end_pos:]
+        source = _without_match(source, parse_date)
         date = parse_date.result
     else:
-        date = today_local()
+        date = clock.date()
     parse_time = find_time_substring(source)
     if parse_time:
-        source = source[:parse_time.start_pos] + source[parse_time.end_pos:]
+        source = _without_match(source, parse_time)
         time = parse_time.result
     else:
         time = datetime.time.min
     if not parse_date and not parse_time:
         return None, source
 
-    if time < local_time() and not parse_date:
+    if time <= clock.time() and not parse_date:
         date = date + datetime.timedelta(days=1)
-    return datetime.datetime.combine(date, time), source
+    return datetime.datetime.combine(date, time, tzinfo=clock.tzinfo), source

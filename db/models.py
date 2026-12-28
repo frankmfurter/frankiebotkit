@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from uuid import uuid4
 from typing import Any, Dict, Optional
 
 from sqlalchemy import BigInteger, Boolean, DateTime, Integer, JSON, String, Text
@@ -21,6 +22,10 @@ class TimestampedMixin:
     )
 
 
+def new_flow_revision() -> str:
+    return uuid4().hex
+
+
 class ChatFlowState(Base, TimestampedMixin):
     __tablename__ = "chat_flows"
 
@@ -31,6 +36,8 @@ class ChatFlowState(Base, TimestampedMixin):
     state: Mapped[str] = mapped_column(String(length=200))
     context: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
     active_menu_message_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    revision: Mapped[str] = mapped_column(String(32), default=new_flow_revision, nullable=False)
+    __mapper_args__ = {"version_id_col": revision, "version_id_generator": lambda _: new_flow_revision()}
 
 
 class CardFlowState(Base, TimestampedMixin):
@@ -43,6 +50,8 @@ class CardFlowState(Base, TimestampedMixin):
     flow_type: Mapped[str] = mapped_column(String(length=200), index=True)
     state: Mapped[str] = mapped_column(String(length=200))
     context: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
+    revision: Mapped[str] = mapped_column(String(32), default=new_flow_revision, nullable=False)
+    __mapper_args__ = {"version_id_col": revision, "version_id_generator": lambda _: new_flow_revision()}
 
 
 class ScheduledJob(Base, TimestampedMixin):
