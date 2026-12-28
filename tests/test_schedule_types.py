@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from frankiebot import (
+from frankiebotkit import (
     EveryDay, EveryHour, EveryWeek, Hour, Minute, Schedule, ScheduleKind,
     Weekdays, parse_schedule, parse_schedule_result, schedule_from_datetime,
 )

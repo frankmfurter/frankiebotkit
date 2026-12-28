@@ -4,8 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from frankiebot import AppHooks, ScopeFactory
-from frankiebot import logging_config
+from frankiebotkit import AppHooks, ScopeFactory
+from frankiebotkit import logging_config
 
 
 class EmbeddedScopeTests(unittest.IsolatedAsyncioTestCase):
@@ -58,11 +58,11 @@ class EmbeddedScopeTests(unittest.IsolatedAsyncioTestCase):
 class EmbeddedLoggingTests(unittest.TestCase):
     def test_default_and_explicit_logger_names(self):
         spec = importlib.util.spec_from_file_location(
-            "host.frankiebot.logging_config", logging_config.__file__
+            "host.frankiebotkit.logging_config", logging_config.__file__
         )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        target = logging.getLogger("host.frankiebot")
+        target = logging.getLogger("host.frankiebotkit")
         explicit = logging.getLogger("host.custom")
         sibling = logging.getLogger("host.other")
         saved = [(logger, logger.level, logger.propagate, logger.handlers[:])
@@ -79,9 +79,9 @@ class EmbeddedLoggingTests(unittest.TestCase):
             sibling.propagate = False
             self.assertIs(module.configure_logging(handler=handler), target)
             self.assertIs(module.configure_logging(logger_name="host.custom", handler=handler), explicit)
-            logging.getLogger("host.frankiebot.child").warning("included")
+            logging.getLogger("host.frankiebotkit.child").warning("included")
             sibling.warning("excluded")
-            self.assertEqual(records, ["host.frankiebot.child"])
+            self.assertEqual(records, ["host.frankiebotkit.child"])
         finally:
             for logger, level, propagate, handlers in saved:
                 logger.handlers[:] = handlers

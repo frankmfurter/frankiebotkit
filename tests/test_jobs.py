@@ -6,11 +6,11 @@ from unittest.mock import AsyncMock, Mock
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from frankiebot import AppHooks, Day, EveryHour, EveryMonth, JobHandler, Minute, Schedule, ScopeFactory, Year
-from frankiebot.db.models import Base, ScheduledJob
-from frankiebot.controller.scope import managed_scope
-from frankiebot.jobs.runner import JobRunner
-from frankiebot.schedule import schedule_from_datetime
+from frankiebotkit import AppHooks, Day, EveryHour, EveryMonth, JobHandler, Minute, Schedule, ScopeFactory, Year
+from frankiebotkit.db.models import Base, ScheduledJob
+from frankiebotkit.controller.scope import managed_scope
+from frankiebotkit.jobs.runner import JobRunner
+from frankiebotkit.schedule import schedule_from_datetime
 
 
 class ReminderPayload(BaseModel):
@@ -88,7 +88,7 @@ class JobRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.schedule = "2026-01-01T00:00:00#month=13;day=1"
         await self.add_job(self.now)
         for count, minutes in enumerate((1, 5, None), start=1):
-            with self.assertLogs("frankiebot.jobs.runner", level="ERROR"):
+            with self.assertLogs("frankiebotkit.jobs.runner", level="ERROR"):
                 self.assertEqual(await self.runner.run_pending(), 0)
             self.handlers.build.assert_not_called()
             self.handler.handle.assert_not_awaited()
@@ -204,7 +204,7 @@ class JobRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.handler.schedule = self.schedule
         self.handler.handle.side_effect = [RuntimeError("temporary"), None]
         await self.add_job(None)
-        with self.assertLogs("frankiebot.jobs.runner", level="ERROR"):
+        with self.assertLogs("frankiebotkit.jobs.runner", level="ERROR"):
             self.assertEqual(await self.runner.run_pending(), 0)
         self.handler.handle.assert_awaited_once()
         self.assertEqual(await self.runner.run_pending(), 0)
@@ -247,7 +247,7 @@ class JobRunnerTests(unittest.IsolatedAsyncioTestCase):
             self.second_result = await other.run_pending(now=self.now)
 
         self.factory.close_err = rollback_then_run_other_worker
-        with self.assertLogs("frankiebot.jobs.runner", level="ERROR"):
+        with self.assertLogs("frankiebotkit.jobs.runner", level="ERROR"):
             self.assertEqual(await self.runner.run_pending(now=self.now), 0)
         self.assertEqual(self.second_result, 1)
         async with self.session() as db:
@@ -262,7 +262,7 @@ class JobRunnerTests(unittest.IsolatedAsyncioTestCase):
         await self.add_job(None)
         self.handler.handle.side_effect = RuntimeError("handler failed")
         for count, minutes in enumerate((1, 5, None), start=1):
-            with self.assertLogs("frankiebot.jobs.runner", level="ERROR"):
+            with self.assertLogs("frankiebotkit.jobs.runner", level="ERROR"):
                 self.assertEqual(await self.runner.run_pending(now=self.now), 0)
             async with self.session() as db:
                 job = await db.get(ScheduledJob, 1)

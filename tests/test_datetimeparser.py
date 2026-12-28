@@ -2,7 +2,7 @@ import datetime as dt
 import unittest
 from zoneinfo import ZoneInfo
 
-from frankiebot import (
+from frankiebotkit import (
     MonthExceededError,
     find_date_substring,
     find_time_substring,

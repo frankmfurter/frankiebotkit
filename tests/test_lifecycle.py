@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 from telegram import Bot
 
-from frankiebot import AppHooks, Controller, build_ptb_app
+from frankiebotkit import AppHooks, Controller, build_ptb_app
 
 
 TOKEN = "1234:test"

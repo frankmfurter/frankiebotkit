@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "frankiebot"
+name = "frankiebotkit"
 version = "0.1.0a1"
 description = "Telegram bot framework for routing, stateful flows, and scheduled jobs"
 readme = "README.md"
@@ -24,13 +24,13 @@ test = ["aiosqlite>=0.19,<1"]
 # Map it explicitly so installation does not depend on the checkout directory name.
 [tool.setuptools]
 packages = [
-    "frankiebot",
-    "frankiebot.controller",
-    "frankiebot.db",
-    "frankiebot.flows",
-    "frankiebot.handlers",
-    "frankiebot.jobs",
-    "frankiebot.services",
-    "frankiebot.tg",
+    "frankiebotkit",
+    "frankiebotkit.controller",
+    "frankiebotkit.db",
+    "frankiebotkit.flows",
+    "frankiebotkit.handlers",
+    "frankiebotkit.jobs",
+    "frankiebotkit.services",
+    "frankiebotkit.tg",
 ]
-package-dir = {frankiebot = "."}
+package-dir = {frankiebotkit = "."}

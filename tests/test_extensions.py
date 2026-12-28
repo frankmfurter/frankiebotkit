@@ -4,13 +4,13 @@ from unittest.mock import patch
 
 from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, ValidationError
 
-from frankiebot.db.registry import RepoRegistry
-from frankiebot.db import uow
-from frankiebot.flows.flows import BaseFlow
-from frankiebot.jobs.handlers import JobHandler
-from frankiebot.services.registry import ServiceRegistry
-from frankiebot.services import factory
-from frankiebot.flows.flows import RENDER_ID_KEY
+from frankiebotkit.db.registry import RepoRegistry
+from frankiebotkit.db import uow
+from frankiebotkit.flows.flows import BaseFlow
+from frankiebotkit.jobs.handlers import JobHandler
+from frankiebotkit.services.registry import ServiceRegistry
+from frankiebotkit.services import factory
+from frankiebotkit.flows.flows import RENDER_ID_KEY
 
 
 class Recipient(BaseModel):
@@ -77,7 +77,7 @@ class ExtensionPersistenceTests(unittest.TestCase):
 
     def test_older_pydantic_alias_conversion(self):
         stored = {"recipient": 99, "required": "required", "nested": {"value": 7}}
-        with patch("frankiebot.model_persistence._HAS_BY_NAME", False):
+        with patch("frankiebotkit.model_persistence._HAS_BY_NAME", False):
             job = RecipientJob(scope=None, job_id=1, schedule="daily", timezone="UTC", payload=stored)
         self.assertEqual((job.payload.recipient, job.payload.required, job.payload.nested.value),
                          (99, "required", 7))

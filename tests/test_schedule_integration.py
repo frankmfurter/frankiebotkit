@@ -7,13 +7,13 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from frankiebot import (
+from frankiebotkit import (
     AppHooks, EveryDay, Hour, JobHandler, Minute, Schedule, ScopeFactory,
     parse_schedule, schedule_from_datetime,
 )
-from frankiebot.controller.scope import managed_scope
-from frankiebot.db.models import Base, ScheduledJob
-from frankiebot.jobs.runner import JobRunner, compute_next_run
+from frankiebotkit.controller.scope import managed_scope
+from frankiebotkit.db.models import Base, ScheduledJob
+from frankiebotkit.jobs.runner import JobRunner, compute_next_run
 
 
 UTC = dt.timezone.utc

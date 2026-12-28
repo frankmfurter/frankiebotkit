@@ -5,9 +5,9 @@ from unittest.mock import AsyncMock, call
 from telegram import Bot
 from telegram.error import BadRequest, TimedOut
 
-from frankiebot import MessageView
-from frankiebot.tg.ptb_gateway import PTBTelegramGateway
-from frankiebot.tg.view import build_button
+from frankiebotkit import MessageView
+from frankiebotkit.tg.ptb_gateway import PTBTelegramGateway
+from frankiebotkit.tg.view import build_button
 
 
 class CallbackButtonTests(unittest.TestCase):
@@ -88,7 +88,7 @@ class GatewayEditTests(unittest.IsolatedAsyncioTestCase):
     async def test_uneditable_message_is_replaced_before_cleanup(self):
         self.bot.edit_message_text.side_effect = BadRequest("There is no text in the message to edit")
         self.bot.delete_message.side_effect = BadRequest("Message can't be deleted")
-        with self.assertLogs("frankiebot.tg.ptb_gateway", level="WARNING"):
+        with self.assertLogs("frankiebotkit.tg.ptb_gateway", level="WARNING"):
             result = await self.gateway.edit_message(1, 10, {"text": "Menu"})
         self.assertEqual(result, 20)
         self.assertEqual(self.bot.mock_calls, [

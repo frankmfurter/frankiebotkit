@@ -7,11 +7,11 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from telegram import Bot
 
-from frankiebot import (
+from frankiebotkit import (
     AppHooks, ChatFlow, Controller, JobHandler, MessageView, Schedule,
     build_ptb_app, command_handler,
 )
-from frankiebot.db.models import Base, ScheduledJob
+from frankiebotkit.db.models import Base, ScheduledJob
 
 
 def utc_now() -> dt.datetime:

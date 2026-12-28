@@ -4,9 +4,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-import frankiebot
-from frankiebot.handlers import handlers
-from frankiebot.handlers import commandregistry
+import frankiebotkit
+from frankiebotkit.handlers import handlers
+from frankiebotkit.handlers import commandregistry
 
 
 class CommandTests(unittest.IsolatedAsyncioTestCase):
@@ -68,7 +68,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
 class VendoredImportTests(unittest.TestCase):
     def test_default_factory_uses_vendored_flow_registry(self):
-        spec = importlib.util.spec_from_file_location("vendored_bot", frankiebot.__file__)
+        spec = importlib.util.spec_from_file_location("vendored_bot", frankiebotkit.__file__)
         package = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {"vendored_bot": package}):
             spec.loader.exec_module(package)

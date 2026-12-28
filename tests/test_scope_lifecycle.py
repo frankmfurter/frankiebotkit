@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from frankiebot.controller.scope import ScopeFactory
+from frankiebotkit.controller.scope import ScopeFactory
 
 
 def make_factory(*, construction_error=None):
@@ -66,7 +66,7 @@ class ScopeLifecycleTests(unittest.IsolatedAsyncioTestCase):
         async def broken_rollback():
             raise RuntimeError("rollback failed")
         uow.rollback.side_effect = broken_rollback
-        with self.assertLogs("frankiebot.controller.scope", level="ERROR"):
+        with self.assertLogs("frankiebotkit.controller.scope", level="ERROR"):
             with self.assertRaises(RuntimeError) as raised:
                 async with factory.transaction():
                     pass
@@ -79,7 +79,7 @@ class ScopeLifecycleTests(unittest.IsolatedAsyncioTestCase):
         original = ValueError("handler failed")
         uow.rollback.side_effect = RuntimeError("rollback failed")
         db.close.side_effect = RuntimeError("close failed")
-        with self.assertLogs("frankiebot.controller.scope", level="ERROR"):
+        with self.assertLogs("frankiebotkit.controller.scope", level="ERROR"):
             with self.assertRaises(ValueError) as raised:
                 async with factory.transaction():
                     raise original

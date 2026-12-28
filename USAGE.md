@@ -1,4 +1,4 @@
-# FrankieBot Framework Usage
+# FrankieBotKit Framework Usage
 
 This repo provides a small framework on top of python-telegram-bot (PTB) for routing updates, managing stateful flows, and running scheduled jobs. This guide explains how to wire it up and extend it.
 
@@ -11,7 +11,7 @@ import os
 
 from telegram import Bot
 
-from frankiebot import AppHooks, Controller, build_ptb_app
+from frankiebotkit import AppHooks, Controller, build_ptb_app
 
 # Replace with your async SQLAlchemy session factory.
 async def db_session_factory():
@@ -47,7 +47,7 @@ The framework uses standard library logging. To enable framework logs quickly:
 ```py
 import logging
 
-from frankiebot import configure_logging
+from frankiebotkit import configure_logging
 
 configure_logging(logging.INFO)
 ```
@@ -90,7 +90,7 @@ The default router (`controller/router.py`) dispatches by update type:
 Command handlers are registered with a decorator:
 
 ```py
-from frankiebot import command_handler
+from frankiebotkit import command_handler
 
 @command_handler("start")
 class StartCommand:
@@ -122,7 +122,7 @@ using field names can be loaded even when a model defines aliases.
 ```py
 from pydantic import BaseModel
 
-from frankiebot import ChatFlow, MessageView
+from frankiebotkit import ChatFlow, MessageView
 
 class SignupContext(BaseModel):
     step: str = "start"
@@ -166,7 +166,7 @@ Starting a new chat flow calls `teardown()` on the previous active flow. Overrid
 Card flows send a menu message immediately via `FlowManager.send_card`:
 
 ```py
-from frankiebot import CardFlow, MessageView
+from frankiebotkit import CardFlow, MessageView
 
 class InfoCard(CardFlow[SignupContext]):
     flow_type = "info"
@@ -243,7 +243,7 @@ replacement and omits them from Telegram edit calls.
 Services are registered globally and injected into `scope.services`:
 
 ```py
-from frankiebot import service
+from frankiebotkit import service
 
 @service("billing")
 class BillingService:
@@ -266,7 +266,7 @@ such as `session`, `commit`, `rollback`, and `flush`, and the service name
 Repositories are registered globally and injected into `scope.uow`:
 
 ```py
-from frankiebot import repo
+from frankiebotkit import repo
 
 @repo("widgets")
 class WidgetRepository:
@@ -284,7 +284,7 @@ Scheduled jobs live in the `scheduled_jobs` table and are executed by `JobRunner
 
 ```py
 from pydantic import BaseModel
-from frankiebot import JobHandler
+from frankiebotkit import JobHandler
 
 class ReminderPayload(BaseModel):
     chat_id: int
@@ -306,7 +306,7 @@ Use the same `Schedule` API for three kinds of timing rules.
 
 ```py
 from datetime import datetime, timedelta, timezone
-from frankiebot import Schedule, EveryWeek, Weekdays, Hour, Minute
+from frankiebotkit import Schedule, EveryWeek, Weekdays, Hour, Minute
 
 once = Schedule.once(datetime(2026, 1, 5, 10, tzinfo=timezone.utc))
 interval = Schedule.interval(timedelta(minutes=90), start=datetime(2026, 1, 5, 10, tzinfo=timezone.utc))
@@ -326,7 +326,7 @@ Use `schedule.kind` to distinguish `ScheduleKind.ONCE`, `INTERVAL`, and `CALENDA
 
 ```py
 from datetime import datetime
-from frankiebot import parse_schedule_result
+from frankiebotkit import parse_schedule_result
 
 result = parse_schedule_result(
     "Позвонить Маме в 10:00",
@@ -356,7 +356,7 @@ Check `result.ambiguities` before saving. For example, `в 10:00 или в 12:00
 ### Scheduling a job
 
 ```py
-from frankiebot.db.models import ScheduledJob
+from frankiebotkit.db.models import ScheduledJob
 
 job = ScheduledJob(
     handler=ReminderJob.full_job_type(),

@@ -9,10 +9,10 @@ from unittest.mock import patch
 from telegram import Chat, Message, Update, User
 from sqlalchemy import select
 
-from frankiebot import AppHooks, Controller
-from frankiebot.controller.scope import ScopeFactory
-from frankiebot.db.models import ChatFlowState, ScheduledJob
-from frankiebot.jobs.runner import JobRunner
+from frankiebotkit import AppHooks, Controller
+from frankiebotkit.controller.scope import ScopeFactory
+from frankiebotkit.db.models import ChatFlowState, ScheduledJob
+from frankiebotkit.jobs.runner import JobRunner
 from reminders import create_tables, make_database
 
 

@@ -1,6 +1,6 @@
-# FrankieBot
+# FrankieBotKit
 
-FrankieBot is a Python framework for Telegram bots that need to remember a conversation and run work later. It builds on python-telegram-bot and stores chat flows, interactive cards and scheduled jobs in an async SQLAlchemy database.
+FrankieBotKit is a Python framework for Telegram bots that need to remember a conversation and run work later. It builds on python-telegram-bot and stores chat flows, interactive cards and scheduled jobs in an async SQLAlchemy database.
 
 **Preview 0.1.0a1** · Python 3.11+ · [Framework guide](USAGE.md) · [MIT License](LICENSE)
 
@@ -33,7 +33,7 @@ The [example](examples/reminders.py) stores its flow and job in `reminders.sqlit
 
 ## Use it in another bot
 
-If you keep FrankieBot as a Git submodule, pin the submodule to the revision you tested. From the parent project, run `python -m pip install ./frankiebot` with the path to your checkout. Install the async driver for your database, such as `aiosqlite` for SQLite or `asyncpg` for PostgreSQL.
+If you keep FrankieBotKit as a Git submodule, pin the submodule to the revision you tested. From the parent project, run `python -m pip install ./frankiebotkit` with the path to your checkout. Install the async driver for your database, such as `aiosqlite` for SQLite or `asyncpg` for PostgreSQL.
 
 Import the modules defining your commands, flows and jobs before you start polling. Those imports register the handlers that the framework uses to reload saved state. See [application setup](USAGE.md#quick-start-ptb) and [job scheduling](USAGE.md#jobs-and-scheduling).
 

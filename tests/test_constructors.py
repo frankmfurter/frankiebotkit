@@ -2,10 +2,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from frankiebot.constructors import construct_registered
-from frankiebot.db import uow
-from frankiebot.handlers import handlers
-from frankiebot.services import factory
+from frankiebotkit.constructors import construct_registered
+from frankiebotkit.db import uow
+from frankiebotkit.handlers import handlers
+from frankiebotkit.services import factory
 
 
 class ConstructorTests(unittest.TestCase):

@@ -4,11 +4,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from frankiebot import AppHooks, Controller, ScopeFactory
-from frankiebot.controller.scope import managed_scope
-from frankiebot.db.models import ScheduledJob
-from frankiebot.jobs.runner import JobRunner
-from frankiebot.schedule import Schedule
+from frankiebotkit import AppHooks, Controller, ScopeFactory
+from frankiebotkit.controller.scope import managed_scope
+from frankiebotkit.db.models import ScheduledJob
+from frankiebotkit.jobs.runner import JobRunner
+from frankiebotkit.schedule import Schedule
 
 
 class ScopeCleanupTests(unittest.IsolatedAsyncioTestCase):
@@ -54,7 +54,7 @@ class ScopeCleanupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rollback_error_does_not_mask_cancellation(self):
         self.uow.rollback.side_effect = RuntimeError("rollback failed")
-        with self.assertLogs("frankiebot.controller.scope", level="ERROR"):
+        with self.assertLogs("frankiebotkit.controller.scope", level="ERROR"):
             with self.assertRaises(asyncio.CancelledError):
                 async with managed_scope(self.factory):
                     raise asyncio.CancelledError

@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from frankiebot.schedule import ScheduleKind, parse_schedule, parse_schedule_result
+from frankiebotkit.schedule import ScheduleKind, parse_schedule, parse_schedule_result
 
 
 class ScheduleParserTests(unittest.TestCase):

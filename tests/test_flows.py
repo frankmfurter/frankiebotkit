@@ -6,12 +6,12 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from telegram.error import BadRequest, TimedOut
 
-from frankiebot import CardFlow, ChatFlow, MessageView
-from frankiebot.db.models import Base
-from frankiebot.db.uow import UnitOfWork
-from frankiebot.flows.flows import FlowResult
-from frankiebot.flows.manager import FlowManager
-from frankiebot.handlers.handlers import FlowCallbackHandler, FlowMessageHandler
+from frankiebotkit import CardFlow, ChatFlow, MessageView
+from frankiebotkit.db.models import Base
+from frankiebotkit.db.uow import UnitOfWork
+from frankiebotkit.flows.flows import FlowResult
+from frankiebotkit.flows.manager import FlowManager
+from frankiebotkit.handlers.handlers import FlowCallbackHandler, FlowMessageHandler
 
 
 def callback_update(data, chat_id=111, message_id=5):

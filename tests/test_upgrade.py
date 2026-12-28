@@ -12,10 +12,10 @@ from pydantic import BaseModel
 from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from frankiebot import AppHooks, CardFlow, ChatFlow, ScopeFactory
-from frankiebot.controller.scope import managed_scope
-from frankiebot.db.models import Base, BotUser, CardFlowState, ChatFlowState, ScheduledJob
-from frankiebot.jobs.runner import JobRunner
+from frankiebotkit import AppHooks, CardFlow, ChatFlow, ScopeFactory
+from frankiebotkit.controller.scope import managed_scope
+from frankiebotkit.db.models import Base, BotUser, CardFlowState, ChatFlowState, ScheduledJob
+from frankiebotkit.jobs.runner import JobRunner
 
 
 class LegacyContext(BaseModel):

@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime
 
-from frankiebot import (
+from frankiebotkit import (
     Day, EveryDay, EveryMonth, EveryYear, Hour, Minute, Month, Schedule, Year,
 )
 

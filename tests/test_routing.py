@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, Mock
 
 from telegram import Update
 
-from frankiebot.controller.router import Router
-from frankiebot.handlers.handlers import (
+from frankiebotkit.controller.router import Router
+from frankiebotkit.handlers.handlers import (
     CommandHandler, FlowCallbackHandler, FlowMessageHandler, UnsupportedHandler,
 )
 

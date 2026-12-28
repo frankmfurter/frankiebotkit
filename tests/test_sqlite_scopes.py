@@ -4,10 +4,10 @@ import unittest
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from frankiebot import AppHooks, ScopeFactory
-from frankiebot.controller.scope import managed_scope
-from frankiebot.db.models import Base, ScheduledJob
-from frankiebot.jobs.runner import JobRunner, _JobAttempt
+from frankiebotkit import AppHooks, ScopeFactory
+from frankiebotkit.controller.scope import managed_scope
+from frankiebotkit.db.models import Base, ScheduledJob
+from frankiebotkit.jobs.runner import JobRunner, _JobAttempt
 
 
 class SQLiteScopeTests(unittest.IsolatedAsyncioTestCase):

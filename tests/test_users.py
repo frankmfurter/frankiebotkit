@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from frankiebot.db.models import Base, BotUser
-from frankiebot.db.repos import BotUserRepository
+from frankiebotkit.db.models import Base, BotUser
+from frankiebotkit.db.repos import BotUserRepository
 
 
 def telegram_user(**fields):

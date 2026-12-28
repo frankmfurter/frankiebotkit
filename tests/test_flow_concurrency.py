@@ -7,10 +7,10 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm.exc import StaleDataError
 
-from frankiebot import CardFlow, ChatFlow
-from frankiebot.db.models import Base, CardFlowState, ChatFlowState
-from frankiebot.db.uow import UnitOfWork
-from frankiebot.flows.manager import FlowManager
+from frankiebotkit import CardFlow, ChatFlow
+from frankiebotkit.db.models import Base, CardFlowState, ChatFlowState
+from frankiebotkit.db.uow import UnitOfWork
+from frankiebotkit.flows.manager import FlowManager
 
 
 class ApprovalContext(BaseModel):
